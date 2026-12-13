@@ -323,6 +323,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/accounts/matches":
+            try:
+                return self._json({"ok": True, "matches": store.set_matches(str(b.get("user", "")), b.get("matches"))})
+            except Exception as e:  # noqa
+                return self._json({"ok": False, "error": str(e)})
         if p == "/api/profile/set":
             try:
                 prof = store.set_profile_manual(str(b.get("user", "")), fc=b.get("fc"), level=b.get("level"))

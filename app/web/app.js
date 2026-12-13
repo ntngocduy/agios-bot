@@ -171,15 +171,7 @@ function renderState(s) {
   $("#progText").textContent = s.running ? `Đã xong ${s.done}/${s.total} acc` : (s.total ? `Lần chạy gần nhất: ${s.done}/${s.total} acc` : "Chưa chạy");
   $("#curText").textContent = s.running && s.current ? "Đang chạy: " + s.current : "";
 
-  // bảng tình trạng
-  const tb = $("#liveTbl tbody");
-  tb.replaceChildren(...accounts.map((a) => {
-    const live = s.live && s.live[a.user];
-    const today = s.today && s.today[a.user];
-    const st = live ? live.status : (today ? today.status : "");
-    const note = live ? live.note : (today ? today.note : "");
-    return h("tr", {}, h("td", {}, a.user), h("td", {}, a.group), h("td", {}, chip(st)), h("td", { class: "small" }, note));
-  }));
+  renderLive(s);
 
   // cập nhật
   const u = s.update, ban = $("#updateBanner");
@@ -188,6 +180,40 @@ function renderState(s) {
     ban.classList.remove("hidden");
   } else ban.classList.add("hidden");
   $("#applyUpd").classList.toggle("hidden", !(u && u.available && !u.error));
+}
+
+let liveSig = "";
+function renderLive(s) {
+  const tb = $("#liveTbl tbody");
+  const sig = accounts.map((a) => a.user + "|" + a.group).join(",");
+  if (sig !== liveSig || !tb.children.length) {
+    liveSig = sig;
+    tb.replaceChildren(...accounts.map((a) => {
+      const inp = h("input", { class: "cell sm", type: "number", min: "0", max: "99", placeholder: "auto",
+        title: "Số trận GLXH riêng cho acc này. Để trống = dùng số trận chung hoặc ngẫu nhiên.",
+        onchange: async (e) => {
+          const r = await api("/api/accounts/matches", { user: a.user, matches: e.target.value });
+          if (!r.ok) return toast(r.error || "Không lưu được.", true);
+          a.matches = r.matches;
+          toast(r.matches ? `${a.user}: ${r.matches} trận.` : `${a.user}: dùng số trận chung.`);
+        },
+        onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
+      inp.value = a.matches || "";
+      return h("tr", { "data-u": a.user }, h("td", {}, a.user), h("td", {}, a.group), h("td", {}, inp), h("td", { class: "st" }), h("td", { class: "small nt" }));
+    }));
+  }
+  for (const tr of tb.children) {
+    const u = tr.dataset.u;
+    const live = s.live && s.live[u];
+    const today = s.today && s.today[u];
+    const st = live ? live.status : (today ? today.status : "");
+    const note = live ? live.note : (today ? today.note : "");
+    tr.querySelector(".st").replaceChildren(chip(st));
+    tr.querySelector(".nt").textContent = note || "";
+    const inp = tr.querySelector("input");
+    const acc = accounts.find((x) => x.user === u);
+    if (acc && document.activeElement !== inp) inp.value = acc.matches || "";
+  }
 }
 
 async function poll() {
@@ -344,13 +370,6 @@ function shortAmt(n) {
   return fmtInt(n);
 }
 
-async function saveProfile(user, field, value) {
-  const r = await api("/api/profile/set", { user, [field]: value });
-  if (!r.ok) toast(r.error || "Không lưu được.", true);
-  else toast("Đã lưu " + (field === "fc" ? "FC" : "LV") + " của " + user + ".");
-  loadTrack();
-}
-
 async function loadTrack() {
   const [accs, st] = await Promise.all([api("/api/accounts"), api("/api/state")]);
   if (!Array.isArray(accs)) return;
@@ -361,16 +380,13 @@ async function loadTrack() {
     const t = today[a.user];
     if (t && t.status === "xong") done++;
     fc += p.fc || 0; bp += p.bp || 0; if (p.svip) svip++;
-    const cell = (field, val, cls) => h("input", { class: "cell " + (cls || ""), value: val == null ? "" : val, placeholder: "—",
-      onchange: (e) => saveProfile(a.user, field, e.target.value),
-      onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
     return h("tr", {},
       h("td", {}, a.user), h("td", {}, a.group),
       h("td", {}, p.name || "—"),
-      h("td", {}, cell("level", p.level, "sm")),
+      h("td", { class: "num" }, p.level != null ? p.level : "—"),
       h("td", {}, p.svip == null ? "—" : h("span", { class: p.svip ? "svip-y" : "svip-n" }, p.svip ? "SVIP" : "không")),
       h("td", { class: "num", title: p.bp != null ? fmtInt(p.bp) : "" }, p.bp_text ? p.bp_text + " BP" : "—"),
-      h("td", {}, cell("fc", p.fc, "")),
+      h("td", { class: "num", title: p.fc_text || "" }, fmtInt(p.fc)),
       h("td", { class: "num" }, fmtInt(p.phieu)),
       h("td", {}, chip(t ? t.status : "")),
       h("td", { class: "small" }, p.updated || ""));
@@ -383,4 +399,4 @@ async function loadTrack() {
   $("#stSvip").textContent = svip;
 }
 
-setInterval(() => { if ($("#tab-track").classList.contains("active") && !document.activeElement.classList.contains("cell")) loadTrack(); }, 10000);
+setInterval(() => { if ($("#tab-track").classList.contains("active") && true) loadTrack(); }, 10000);

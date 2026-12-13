@@ -265,7 +265,10 @@ class Engine:
                 tried = True
                 self.try_confirm()
             self.sleep(0.5)
-        raise StepError("bấm Đăng xuất nhưng phiên Garena vẫn còn")
+        msgs = self.page.locator("[role=alert], [class*=toast], [class*=error], [class*=alert]").all_inner_texts()
+        why = " | ".join(m.strip() for m in msgs if m.strip())[:150]
+        raise StepError("bấm Đăng xuất nhưng phiên Garena vẫn còn" + (f" (trang báo: {why})" if why else
+                        " (có thể bot GLXH đang chạy dở, hãy dừng bot trên trang agios rồi chạy lại)"))
 
     def fresh_page(self):
         self.page.goto(self.cfg["base_url"], wait_until="domcontentloaded")
@@ -344,6 +347,39 @@ class Engine:
         m = re.search(r"Bot đã dừng\s*\n\s*(.+)", t)
         return (m.group(1).strip() if m else "không rõ nguyên nhân")[:200]
 
+    RUNNING_KEYS = ("Dừng sau trận", "Rời trận", "Đang thi đấu", "Đang chạy")
+
+    def bot_running(self):
+        """Bot GLXH đang chạy (đang đá trận) chứ không phải đang sẵn sàng/đã dừng."""
+        t = self.body()
+        if READY in t or "Bot đã dừng do lỗi" in t:
+            return False
+        return any(k in t for k in self.RUNNING_KEYS)
+
+    def wait_glxh_done(self, n, max_minutes):
+        """Chờ bot GLXH chạy xong (về trạng thái sẵn sàng). Trả về số trận đã đá."""
+        c = self.cfg
+        deadline = time.time() + max_minutes * 60
+        streak, last, first = 0, -1, True
+        while time.time() < deadline:
+            if not first:
+                self.sleep(c["poll_seconds"])
+            first = False
+            err = self.bot_error()
+            if err:
+                raise StepError(f"bot báo lỗi: {err}")
+            played = self.played_count()
+            ready = READY in self.body()
+            if played is not None and played != last:
+                self.log(f"   GLXH: đã đá {played}/{n}" if n < 10**5 else f"   GLXH: đã đá {played}")
+                last = played
+            streak = streak + 1 if ready else 0
+            if ready and (played is None or played >= n):
+                return played if played is not None else n
+            if streak >= 3:
+                return played if played is not None else 0
+        raise StepError(f"quá thời gian chờ GLXH (đã đá {last}/{n})")
+
     def run_glxh(self, n):
         c = self.cfg
         self.click_text("Auto GLXH")
@@ -359,26 +395,36 @@ class Engine:
         self.log(f"   GLXH: bắt đầu, mục tiêu {n} trận")
         if not self.wait_text(READY, False, 90):
             raise StepError("bấm Bắt đầu nhưng bot không chạy (thiếu vé/lỗi?)")
-        deadline = time.time() + n * c["minutes_per_match"] * 60
-        streak, last, first = 0, -1, True
-        while time.time() < deadline:
-            if not first:
-                self.sleep(c["poll_seconds"])
-            first = False
-            err = self.bot_error()
-            if err:
-                raise StepError(f"bot báo lỗi: {err}")
-            played = self.played_count()
-            ready = READY in self.body()
-            if played is not None and played != last:
-                self.log(f"   GLXH: đã đá {played}/{n}")
-                last = played
-            streak = streak + 1 if ready else 0
-            if ready and (played is None or played >= n):
-                return played if played is not None else n
-            if streak >= 3:
-                return played if played is not None else 0
-        raise StepError(f"quá thời gian chờ GLXH (đã đá {last}/{n})")
+        return self.wait_glxh_done(n, n * c["minutes_per_match"])
+
+    def same_session(self, acc):
+        """Phiên Garena đang đăng nhập có phải acc này không? True / False / None (không rõ)."""
+        t = self.body().lower()
+        if acc["user"].lower() in t:
+            return True
+        stored = (store.get_profiles().get(acc["user"]) or {}).get("name")
+        cur = self.read_header().get("name")
+        if stored and cur:
+            return stored == cur
+        return None
+
+    def try_resume(self, acc):
+        """Nếu bot đang chạy GLXH dở: chờ chạy xong. Trả về số trận đã đá nếu đúng là acc này (để chạy tiếp,
+        không đăng xuất), ngược lại trả về None (rồi đăng xuất/đăng nhập bình thường)."""
+        if self.fresh_page() != "in":
+            return None
+        self.click_text("Auto GLXH")
+        self.sleep(2)
+        if not self.bot_running():
+            return None
+        same = self.same_session(acc)
+        if same:
+            self.log(f"   {acc['user']} đang chạy GLXH dở -> chờ xong rồi chạy tiếp phần còn lại")
+        else:
+            self.log("   bot đang chạy GLXH cho acc khác (hoặc không rõ) -> chờ chạy xong rồi mới đổi acc")
+        played = self.wait_glxh_done(10**6, self.cfg["minutes_per_match"] * 20)
+        self.log(f"   bot đã chạy xong ({played} trận)")
+        return played if same else None
 
     # ------------------------------------------------------------ Sự kiện
     def event_count(self):
@@ -516,17 +562,28 @@ class Engine:
         c = self.cfg
         name = acc["user"]
         gifts_only = mode == "gifts"
-        n = 0 if gifts_only else (n_override or random.randint(c["matches_min"], c["matches_max"]))
+        n = 0 if gifts_only else (acc.get("matches") or n_override or random.randint(c["matches_min"], c["matches_max"]))
         row = {"date": datetime.now().strftime("%Y-%m-%d"), "time": "", "acc": name, "mode": mode,
                "matches_target": n, "matches_played": "", "event": "", "status": "", "note": ""}
         step = "dang_nhap"
         try:
             self.log(f"=== {name} ({'chỉ nhận quà' if gifts_only else f'mục tiêu {n} trận'}) ===")
-            self.garena_login(acc)
-            self.log("   đã đăng nhập Garena")
+            resumed = self.try_resume(acc)
+            if resumed is None:
+                self.garena_login(acc)
+                self.log("   đã đăng nhập Garena")
             if not gifts_only:
                 step = "glxh"
-                row["matches_played"] = self.run_glxh(n)
+                if resumed is None:
+                    row["matches_played"] = self.run_glxh(n)
+                else:
+                    left = n - resumed
+                    row["matches_played"] = resumed
+                    if left > 0:
+                        self.log(f"   đã đá {resumed}/{n} -> chạy tiếp {left} trận")
+                        row["matches_played"] = resumed + self.run_glxh(left)
+                    else:
+                        self.log(f"   đã đá {resumed}/{n} -> đủ số trận, bỏ qua GLXH")
             step = "su_kien"
             row["event"] = self.run_events()
             self.log(f"   Sự kiện: {row['event']}")

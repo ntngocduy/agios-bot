@@ -161,7 +161,7 @@ def list_accounts(reveal=False) -> list:
         profs = get_profiles()
         for a in _load_accounts():
             item = {"user": a["user"], "group": a.get("group", ""), "enabled": a.get("enabled", True),
-                    "profile": profs.get(a["user"], {})}
+                    "profile": profs.get(a["user"], {}), "matches": a.get("matches") or None}
             if reveal:
                 item["pass"] = secure.decrypt(a.get("pass", ""))
                 item["c2"] = secure.decrypt(a.get("c2", ""))
@@ -191,9 +191,29 @@ def save_accounts(items: list) -> list:
                 "c2": secure.encrypt(c2) if c2 else prev.get("c2", ""),
                 "group": str(it.get("group") or f"Đợt {i // 10 + 1}").strip(),
                 "enabled": bool(it.get("enabled", True)),
+                **({"matches": prev["matches"]} if prev.get("matches") else {}),
             })
         _write_json(ACCOUNTS_FILE, new)
     return list_accounts()
+
+
+def set_matches(user: str, n):
+    """Đặt số trận GLXH riêng cho 1 acc (rỗng/0 = dùng số trận chung hoặc ngẫu nhiên)."""
+    with _lock:
+        cur = _load_accounts()
+        for a in cur:
+            if a["user"] == user:
+                try:
+                    n = int(str(n).strip() or 0)
+                except ValueError:
+                    raise ValueError("Số trận phải là số nguyên")
+                if n > 0:
+                    a["matches"] = min(n, 99)
+                else:
+                    a.pop("matches", None)
+                _write_json(ACCOUNTS_FILE, cur)
+                return a.get("matches")
+        raise ValueError("Không có acc này")
 
 
 def import_accounts(text: str) -> dict:
