@@ -753,22 +753,43 @@ class Engine:
             if not self._ev_wait_balance(page, 6):
                 self._ev_login(ctx, page, acc, url)
             self.sleep(1)
-            before = self._ev_parse(self._ev_text(page))      # số đọc được trước khi bấm làm mới
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+            before = self._ev_parse(self._ev_text(page))      # số đọc được trước khi bấm làm mới (thường là 0, chưa tải)
+            clicked = []
             for kind in ("FC", "MC"):
                 pos = self._ev_icon_pos(page, kind)
-                if pos:
-                    self._ev_click(page, pos[0], pos[1], f"làm mới {kind}")
-                    self.sleep(2)
+                if pos and self._ev_click(page, pos[0], pos[1], f"làm mới {kind}"):
+                    clicked.append(kind)
+                    self.sleep(1.5)
                     if page.url.rstrip("/") != url.rstrip("/") and not self._BAL_FC.search(self._ev_text(page)):
                         page.goto(url, wait_until="domcontentloaded")  # lỡ bị chuyển trang thì quay lại
                         self.sleep(3)
-            end, after = time.time() + 20, {}
-            while time.time() < end:                           # chờ số cập nhật xong (đang tải thì chưa có số)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+            # Chờ số ỔN ĐỊNH: trang thường hiện 0 rồi mới cập nhật số thật sau vài giây, nên không đọc ngay khi thấy "0".
+            # Chấp nhận khi số không đổi 4 giây liên tiếp và (khác 0, hoặc đã chờ đủ 12 giây).
+            t0, last, since, after = time.time(), None, time.time(), {}
+            while time.time() - t0 < 25:
                 after = self._ev_parse(self._ev_text(page))
-                if "fc" in after and "mc" in after:
+                key = (after.get("fc"), after.get("mc"), after.get("event_points"))
+                if key != last:
+                    last, since = key, time.time()
+                stable = time.time() - since >= 4
+                nonzero = bool(after.get("fc") or after.get("mc") or after.get("event_points"))
+                if "fc" in after and "mc" in after and stable and (nonzero or time.time() - t0 >= 12):
                     break
                 self.sleep(1)
             out = {**before, **after}
+            self.log(f"   làm mới: bấm {'+'.join(clicked) or 'không bấm được nút nào'}; "
+                     f"trước FC={before.get('fc_text', '?')}/MC={before.get('mc_text', '?')} -> sau FC={after.get('fc_text', '?')}/MC={after.get('mc_text', '?')}")
+            if not clicked or (out.get("fc") == 0 and out.get("mc") == 0):
+                self.log("   (số = 0 hoặc không bấm được nút làm mới: đã lưu trang vào debug để kiểm tra)")
+                self._dump_page(page, f"su_kien_so0_{acc['user']}")
             if "fc" not in out:
                 seen = re.sub(r"\s+", " ", self._ev_text(page)).strip()
                 loc = ("có mục 'FC' nhưng không kèm số" if re.search(r"\bFC\b", seen) else "không thấy chữ 'FC:'")
