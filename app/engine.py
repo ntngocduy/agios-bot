@@ -589,6 +589,23 @@ class Engine:
                 pass
         return "\n".join(parts)
 
+    _IN = re.compile(r"ĐĂNG\s*XUẤT|LOG\s*OUT", re.I)
+    _OUT = re.compile(r"(?m)^\s*(ĐĂNG\s*NHẬP|LOG\s*IN)\s*$", re.I)
+
+    def _ev_state(self, page, seconds=10):
+        """'in' = đã đăng nhập (thấy ĐĂNG XUẤT), 'out' = chưa (thấy ĐĂNG NHẬP), None = chưa rõ. Trang chưa đăng nhập vẫn hiện FC: 0
+        nên KHÔNG được dựa vào số FC để biết đã đăng nhập hay chưa."""
+        end = time.time() + seconds
+        while True:
+            t = self._ev_text(page)
+            if self._IN.search(t):
+                return "in"
+            if self._OUT.search(t) or re.search(r"Tài khoản Garena|Đăng Nhập Ngay", t):
+                return "out"
+            if time.time() >= end:
+                return None
+            self.sleep(1)
+
     def _ev_wait_balance(self, page, seconds):
         end = time.time() + seconds
         while time.time() < end:
@@ -657,27 +674,41 @@ class Engine:
         user = frame.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=submit]):not([type=radio]):visible").first
         user.fill(acc["user"])
         pwd.fill(acc["pass"])
-        btn = frame.locator("button[type=submit]:visible, input[type=submit]:visible, button:visible:has-text('Đăng nhập'), button:visible:has-text('Login')")
+        btn = frame.locator(":is(button, a, input[type=submit], input[type=button], [role=button], div):visible:text-matches('^\\s*đăng nhập( ngay)?\\s*$|^\\s*login\\s*$', 'i')")
+        if btn.count() == 0:
+            btn = frame.locator("button[type=submit]:visible, input[type=submit]:visible")
         if btn.count():
-            btn.first.click()
+            btn.last.click()
         else:
             pwd.press("Enter")
         end = time.time() + 45
         while time.time() < end:
-            if self._BAL_FC.search(self._ev_text(page)):
+            if self._IN.search(self._ev_text(page)):
+                self._ev_back(page, url)
                 return
             texts = " ".join(self._ev_text(pg) for pg in ctx.pages)
             if re.search(r"sai (tên|tài khoản|mật khẩu)|không đúng|incorrect|invalid password", texts, re.I):
                 raise StepError("Garena báo sai tài khoản/mật khẩu")
             if re.search(r"captcha|recaptcha|xác minh|verification|mã xác thực|\bOTP\b", texts, re.I):
                 raise StepError("Garena yêu cầu xác minh (captcha/OTP): app không tự vượt được, hãy đăng nhập tay acc này một lần")
-            if time.time() > end - 25 and page.url.rstrip("/") != url.rstrip("/") and not self._BAL_FC.search(self._ev_text(page)):
+            if time.time() > end - 25 and page.url.rstrip("/") != url.rstrip("/") and not self._IN.search(self._ev_text(page)):
                 try:
                     page.goto(url, wait_until="domcontentloaded")
                 except Exception:
                     pass
             self.sleep(2)
-        raise StepError("đăng nhập Garena xong nhưng không thấy ô FC/MC trên trang sự kiện")
+        raise StepError("đã nhập tài khoản Garena nhưng trang sự kiện vẫn chưa ở trạng thái đăng nhập")
+
+    def _ev_back(self, page, url):
+        """Sau khi đăng nhập, đảm bảo đang ở trang sự kiện (không còn ở trang đăng nhập)."""
+        for _ in range(3):
+            self.sleep(2)
+            if page.url.split("#")[0].rstrip("/") == url.split("#")[0].rstrip("/") and self._IN.search(self._ev_text(page)):
+                return
+            try:
+                page.goto(url, wait_until="domcontentloaded")
+            except Exception:
+                pass
 
     def _ev_parse(self, text):
         mfc, mmc, mpt, mfr = self._BAL_FC.search(text), self._BAL_MC.search(text), self._BAL_PT.search(text), self._FREE.search(text)
@@ -750,9 +781,13 @@ class Engine:
         try:
             page.goto(url, wait_until="domcontentloaded")
             self.sleep(3)
-            if not self._ev_wait_balance(page, 6):
+            st = self._ev_state(page, 10)
+            if st != "in":
+                self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena" if st == "out" else "   chưa rõ trạng thái đăng nhập, thử đăng nhập")
                 self._ev_login(ctx, page, acc, url)
             self.sleep(1)
+            if not self._IN.search(self._ev_text(page)):
+                raise StepError("không xác nhận được đã đăng nhập trang sự kiện (không thấy nút ĐĂNG XUẤT)")
             try:
                 page.wait_for_load_state("networkidle", timeout=10000)
             except Exception:
@@ -764,7 +799,9 @@ class Engine:
                 if pos and self._ev_click(page, pos[0], pos[1], f"làm mới {kind}"):
                     clicked.append(kind)
                     self.sleep(1.5)
-                    if page.url.rstrip("/") != url.rstrip("/") and not self._BAL_FC.search(self._ev_text(page)):
+                    if page.url.split("#")[0].rstrip("/") != url.split("#")[0].rstrip("/") or not self._IN.search(self._ev_text(page)):
+                        if re.search(r"Tài khoản Garena|Đăng Nhập Ngay", self._ev_text(page)):
+                            raise StepError("bấm làm mới bị đẩy về trang đăng nhập Garena (phiên chưa đăng nhập)")
                         page.goto(url, wait_until="domcontentloaded")  # lỡ bị chuyển trang thì quay lại
                         self.sleep(3)
             try:
