@@ -391,7 +391,9 @@ async function loadTrack() {
       h("td", { class: "num" }, fmtInt(p.event_points)),
       h("td", { class: "num" }, fmtInt(p.phieu)),
       h("td", {}, chip(t ? t.status : "")),
-      h("td", { class: "small" }, p.updated || ""));
+      h("td", { class: "small" }, p.updated || ""),
+      h("td", {}, h("button", { class: "btn ghost sm", title: "Chỉ cập nhật FC/MC của acc này (nhanh)", onclick: () => runRefresh("fc", [a.user]) }, "FC/MC"),
+        " ", h("button", { class: "btn ghost sm", title: "Cập nhật đủ: LV, BP, SVIP, phiếu, FC, MC (đăng nhập agios)", onclick: () => runRefresh("info", [a.user]) }, "Đủ")));
   });
   $("#trkTbl tbody").replaceChildren(...rows);
   $("#stDone").textContent = done;
@@ -403,3 +405,14 @@ async function loadTrack() {
 }
 
 setInterval(() => { if ($("#tab-track").classList.contains("active") && true) loadTrack(); }, 10000);
+
+
+async function runRefresh(mode, users) {
+  const r = await api("/api/run", { mode, users: users || null });
+  if (!r.ok) return toast(r.error || "Không chạy được.", true);
+  toast(`Đang cập nhật ${r.total} acc (${mode === "fc" ? "FC/MC" : "đủ thông tin"}). Xem tiến độ ở tab Chạy.`);
+  showTab("run");
+  poll();
+}
+$("#refFcAll").addEventListener("click", () => runRefresh("fc", null));
+$("#refInfoAll").addEventListener("click", () => runRefresh("info", null));

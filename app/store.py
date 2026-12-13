@@ -271,7 +271,7 @@ def today_status() -> dict:
     today = datetime.now().strftime("%Y-%m-%d")
     out = {}
     for r in reversed(read_results(5000)):  # từ cũ tới mới
-        if r.get("date") == today:
+        if r.get("date") == today and r.get("mode") not in ("fc", "info"):  # lần cập nhật nhanh không tính là xong chu kỳ
             out[r["acc"]] = r
     return out
 

@@ -53,16 +53,21 @@ class RunManager:
         with self.lock:
             if self.running:
                 return {"ok": False, "error": "Đang chạy rồi."}
-            accounts = [a for a in store.list_accounts(reveal=True) if a["enabled"] and a.get("pass") and a.get("c2")]
+            accounts = [a for a in store.list_accounts(reveal=True)
+                        if a["enabled"] and a.get("pass") and (a.get("c2") or mode == "fc")]
             if users:
                 chosen = set(users)
                 accounts = [a for a in accounts if a["user"] in chosen]
             if not accounts:
                 return {"ok": False, "error": "Không có acc nào để chạy (kiểm tra tab Tài khoản: đã bật và có đủ mật khẩu?)."}
-            if mode not in ("full", "gifts"):
+            if mode not in ("full", "gifts", "info", "fc"):
                 mode = "full"
             cfg = store.get_settings()
             bots = [b for b in store.get_bots(cfg) if b["user"] and b["pass"]]
+            if mode == "fc":
+                if not (cfg.get("event_url") or "").strip():
+                    return {"ok": False, "error": "Chưa nhập link trang sự kiện (Cài đặt > Đọc FC / MC)."}
+                bots = [{"user": "", "pass": ""}]  # không cần bot agios
             if not bots:
                 return {"ok": False, "error": "Chưa nhập tài khoản bot agios (tab Cài đặt)."}
             bots = bots[:max(1, len(accounts))]
@@ -131,7 +136,7 @@ class RunManager:
                 self.log(f"   → gợi ý: {h}")
 
     def _work(self, cfg, accounts, mode, matches, bots):
-        label = "chỉ nhận quà" if mode == "gifts" else "đầy đủ (GLXH + quà)"
+        label = {"gifts": "chỉ nhận quà", "info": "cập nhật thông tin", "fc": "cập nhật FC/MC"}.get(mode, "đầy đủ (GLXH + quà)")
         self.log(f"Bắt đầu chạy {len(accounts)} acc bằng {len(bots)} bot, chế độ: {label}")
         self.t0 = time.time()
         problems = []

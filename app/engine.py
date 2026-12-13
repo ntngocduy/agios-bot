@@ -137,10 +137,12 @@ class Engine:
             pass
 
     # ------------------------------------------------------------ trình duyệt
-    def start(self):
+    def start(self, light=False):
         from playwright.sync_api import sync_playwright
 
         self.pw = sync_playwright().start()
+        if light:  # chỉ cần Playwright (đọc FC/MC ở trình duyệt riêng), không mở trình duyệt của bot
+            return
         channel = self.cfg.get("browser", "msedge")
         order = [channel] + [c for c in ("msedge", "chrome") if c != channel and channel != "chromium"]
         last = None
@@ -682,16 +684,41 @@ class Engine:
         return prof
 
     # ------------------------------------------------------------ một acc
+    def run_fc_only(self, acc):
+        """Chỉ đọc FC/MC/điểm ở trang sự kiện (không đăng nhập agios, không bị giới hạn 5 phút)."""
+        name = acc["user"]
+        row = {"date": datetime.now().strftime("%Y-%m-%d"), "time": "", "acc": name, "mode": "fc",
+               "matches_target": "", "matches_played": "", "event": "", "status": "", "note": ""}
+        self.log(f"=== {name} (cập nhật FC/MC) ===")
+        try:
+            if not (self.cfg.get("event_url") or "").strip():
+                raise StepError("chưa nhập link trang sự kiện (Cài đặt)")
+            bal = self.read_event_balance(acc)
+            row["_profile"] = bal
+            row["status"] = "xong"
+            self.log(f"   FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}")
+        except Stopped:
+            row["status"], row["note"] = "đã dừng", "dừng khi đọc FC/MC"
+            row["time"] = datetime.now().strftime("%H:%M:%S")
+            raise _StoppedWithRow(row)
+        except Exception as e:  # noqa
+            row["status"], row["note"] = "lỗi so_du_fc", str(e)[:300]
+            self.log(f"   LỖI: {e}")
+        row["time"] = datetime.now().strftime("%H:%M:%S")
+        return row
+
     def run_account(self, acc, mode, n_override=None):
         c = self.cfg
         name = acc["user"]
-        gifts_only = mode == "gifts"
+        if mode == "fc":
+            return self.run_fc_only(acc)
+        gifts_only = mode in ("gifts", "info")
         n = 0 if gifts_only else (acc.get("matches") or n_override or random.randint(c["matches_min"], c["matches_max"]))
         row = {"date": datetime.now().strftime("%Y-%m-%d"), "time": "", "acc": name, "mode": mode,
                "matches_target": n, "matches_played": "", "event": "", "status": "", "note": ""}
         step = "dang_nhap"
         try:
-            self.log(f"=== {name} ({'chỉ nhận quà' if gifts_only else f'mục tiêu {n} trận'}) ===")
+            self.log(f"=== {name} ({'cập nhật thông tin' if mode == 'info' else 'chỉ nhận quà' if gifts_only else f'mục tiêu {n} trận'}) ===")
             resumed = self.try_resume(acc)
             if resumed is None:
                 self.garena_login(acc)
@@ -708,9 +735,10 @@ class Engine:
                         row["matches_played"] = resumed + self.run_glxh(left)
                     else:
                         self.log(f"   đã đá {resumed}/{n} -> đủ số trận, bỏ qua GLXH")
-            step = "su_kien"
-            row["event"] = self.run_events()
-            self.log(f"   Sự kiện: {row['event']}")
+            if mode != "info":
+                step = "su_kien"
+                row["event"] = self.run_events()
+                self.log(f"   Sự kiện: {row['event']}")
             step = "ho_so"
             row["_profile"] = self.collect_profile(name)
             step = "dang_xuat"
@@ -757,15 +785,16 @@ class Engine:
         """Lấy acc từ hàng đợi chung (next_acc() trả về acc hoặc None) và chạy lần lượt."""
         pause = self.cfg["pause_between_accounts"]
         try:
-            self.start()
-            self.ensure_agios_login()
+            self.start(light=(mode == "fc"))
+            if mode != "fc":
+                self.ensure_agios_login()
             first = True
             while True:
                 self.check()
                 acc = next_acc()
                 if acc is None:
                     return
-                if not first:
+                if not first and mode != "fc":
                     self.sleep(random.uniform(*pause))
                 first = False
                 on_start(acc["user"])
