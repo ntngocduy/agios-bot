@@ -913,73 +913,136 @@ class Engine:
             out.append((path, obj))
         return out
 
+    _JP_OBS = r"""(() => {
+      const re = /(?:giải\s*đặc\s*biệt|jackpot|quỹ)[^\d\n]{0,40}([\d][\d.,]*)\s*FC/i;
+      let last = '', t = 0;
+      const scan = () => { t = 0; try { const m = re.exec(document.body.innerText || ''); if (m && m[1] !== last) { last = m[1]; window.__jpPush && window.__jpPush(m[1]); } } catch (e) {} };
+      const start = () => { new MutationObserver(() => { if (!t) t = setTimeout(scan, 30); }).observe(document.documentElement, {subtree: true, childList: true, characterData: true}); setInterval(scan, 500); scan(); };
+      if (document.readyState !== 'loading') start(); else document.addEventListener('DOMContentLoaded', start);
+    })();"""
+
     def jp_watch(self, acc, interval, on_sample):
-        """Mở trang sự kiện bằng acc, tải lại mỗi `interval` giây và ghi quỹ JP. KHÔNG bấm gì ngoài đăng nhập; chặn nút chơi như mọi nơi khác.
-        Lần đầu lưu danh sách API + trang vào debug để xem quỹ lấy từ đâu."""
+        """Theo dõi quỹ JP gần như tức thời, KHÔNG cần đăng nhập (acc=None). Nguồn tin (nguồn nào có trước thì dùng):
+        1) khung WebSocket đẩy về; 2) trả lời XHR/fetch của trang; 3) MutationObserver trong trang (bắt thay đổi chữ ngay khi trang cập nhật);
+        4) tự gọi lại API đã phát hiện bằng fetch trong trang (mỗi `interval` giây, có thể < 1s) mà không tải lại trang;
+        5) cuối cùng mới tải lại cả trang. Không bấm gì; nút chơi bị chặn như mọi nơi khác."""
         url = (self.cfg.get("event_url") or "").strip()
         if not url:
             raise StepError("chưa nhập link trang sự kiện (Cài đặt)")
         self._ev_launch()
         ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})
         ctx.add_init_script(self._GUARD_INIT)
+        ctx.add_init_script(self._JP_OBS)
         page = ctx.new_page()
         page.set_default_timeout(20000)
-        api_seen, api_vals = {}, []
+        api_seen, ws_seen = {}, {}
+        state = {"api": None, "last_ts": 0.0, "last": None, "n": 0}
+
+        def push(val, src):
+            if val is None or val <= 0:
+                return
+            state["last_ts"] = time.time()
+            if val != state["last"]:
+                state["last"] = val
+                state["n"] += 1
+                on_sample(int(val), src)
+
+        def jwalk_best(data):
+            vals = self._jp_walk(data)
+            return max(vals, key=lambda t: t[1]) if vals else None
 
         def on_resp(resp):
             try:
-                ct = (resp.headers.get("content-type") or "")
-                if "json" not in ct or resp.request.resource_type not in ("xhr", "fetch"):
+                if "json" not in (resp.headers.get("content-type") or "") or resp.request.resource_type not in ("xhr", "fetch"):
                     return
-                u = resp.url.split("?")[0]
+                u = resp.url
                 body = resp.text()
-                if u not in api_seen:
-                    api_seen[u] = body[:400]
-                data = json.loads(body)
-                api_vals.extend((u, p_, v) for p_, v in self._jp_walk(data))
+                api_seen.setdefault(u.split("?")[0], body[:300])
+                best = jwalk_best(json.loads(body))
+                if best:
+                    if state["api"] is None or state["api"][0].split("?")[0] == u.split("?")[0]:
+                        state["api"] = (u, best[0])
+                    push(best[1], "API " + u.split("/")[-1].split("?")[0])
             except Exception:
                 pass
+
+        def on_ws(ws):
+            ws_seen[ws.url] = ws_seen.get(ws.url, 0)
+
+            def frame(payload):
+                try:
+                    ws_seen[ws.url] += 1
+                    text = payload if isinstance(payload, str) else payload.decode("utf-8", "ignore")
+                    if len(ws_seen) and ws_seen[ws.url] <= 3:
+                        api_seen.setdefault("WS " + ws.url, text[:300])
+                    try:
+                        best = jwalk_best(json.loads(text))
+                        if best:
+                            push(best[1], "WebSocket")
+                            return
+                    except Exception:
+                        pass
+                    m = self._JP_TXT.search(text)
+                    if m:
+                        push(store.parse_amount(m.group(1)), "WebSocket")
+                except Exception:
+                    pass
+            ws.on("framereceived", frame)
+
         page.on("response", on_resp)
+        page.on("websocket", on_ws)
+        page.expose_function("__jpPush", lambda txt: push(store.parse_amount(txt), "chữ trên trang"))
         try:
             page.goto(url, wait_until="domcontentloaded")
             self.sleep(3)
-            if self._ev_state(page, 10) != "in":
-                self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena")
-                self._ev_login(ctx, page, acc, url)
-            first = True
+            if acc:
+                if self._ev_state(page, 10) != "in":
+                    self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena")
+                    self._ev_login(ctx, page, acc, url)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+            self.sleep(2)
+            try:
+                store.DEBUG_DIR.mkdir(exist_ok=True)
+                (store.DEBUG_DIR / "jp_api.txt").write_text(
+                    "\n".join(f"{u}\n   {b}" for u, b in api_seen.items()) + f"\n\nWebSocket: {ws_seen}\nAPI chọn: {state['api']}", encoding="utf-8")
+            except Exception:
+                pass
+            self._dump_page(page, "jp_trang")
+            if state["n"] == 0:
+                if not acc:
+                    raise StepError("không đọc được quỹ JP khi chưa đăng nhập (trang cần đăng nhập, hoặc số nằm chỗ khác): chọn một acc để đăng nhập, hoặc gửi file debug\\jp_* để chỉnh")
+                self.log("   (chưa tìm thấy số quỹ JP: đã lưu trang + danh sách API vào debug, gửi lại để chỉnh)")
+            self.log(f"   nguồn tin: WebSocket {len(ws_seen)}, API {len(api_seen)}, tự gọi lại API: {'có' if state['api'] else 'không'}")
+            last_reload = time.time()
+            fetch_fail = 0
             while True:
-                api_vals.clear()
-                if not first:
-                    page.reload(wait_until="domcontentloaded")
-                try:
-                    page.wait_for_load_state("networkidle", timeout=10000)
-                except Exception:
-                    pass
-                self.sleep(2)
-                text = self._ev_text(page)
-                if not self._IN.search(text):
+                self.sleep(min(max(0.3, interval), 5))
+                now = time.time()
+                if acc and not self._IN.search(self._ev_text(page)) and now - state["last_ts"] > 60:
                     raise StepError("phiên trang sự kiện bị đăng xuất / hết hạn")
-                pool = src = None
-                m = self._JP_TXT.search(text)
-                if m:
-                    pool, src = store.parse_amount(m.group(1)), "chữ trên trang"
-                if pool is None and api_vals:
-                    u, p_, v = max(api_vals, key=lambda t: t[2])
-                    pool, src = int(v), f"API {u.split('/')[-1]}{p_}"
-                if first:
-                    first = False
+                # tự gọi lại API đã phát hiện (không tải lại trang)
+                if state["api"] and fetch_fail < 5 and now - state["last_ts"] >= max(0.3, interval) * 0.9:
                     try:
-                        store.DEBUG_DIR.mkdir(exist_ok=True)
-                        (store.DEBUG_DIR / "jp_api.txt").write_text(
-                            "\n".join(f"{u}\n   {b}" for u, b in api_seen.items()) + f"\n\nGiá trị giống quỹ: {api_vals[:30]}", encoding="utf-8")
+                        data = page.evaluate("async (u) => { const r = await fetch(u, {credentials: 'include', cache: 'no-store'}); return await r.json(); }", state["api"][0])
+                        best = jwalk_best(data)
+                        if best:
+                            push(best[1], "API (gọi lại)")
+                            state["last_ts"] = time.time()
+                            fetch_fail = 0
+                        else:
+                            fetch_fail += 1
+                    except Exception:
+                        fetch_fail += 1
+                # lâu không có tin mới -> tải lại cả trang (số có thể không đổi vì quỹ đứng, nên để thưa)
+                if now - state["last_ts"] > 45 and now - last_reload > 45:
+                    last_reload = now
+                    try:
+                        page.reload(wait_until="domcontentloaded")
                     except Exception:
                         pass
-                    self._dump_page(page, "jp_trang")
-                    if pool is None:
-                        self.log("   (chưa tìm thấy số quỹ JP: đã lưu trang + danh sách API vào debug, gửi lại để chỉnh)")
-                if pool is not None:
-                    on_sample(pool, src)
-                self.sleep(max(5, interval))
         finally:
             try:
                 ctx.close()

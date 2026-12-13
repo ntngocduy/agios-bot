@@ -67,14 +67,20 @@ class JPManager:
             cfg = store.get_settings()
             if not (cfg.get("event_url") or "").strip():
                 return {"ok": False, "error": "Chưa nhập link trang sự kiện (Cài đặt)."}
-            accs = [a for a in store.list_accounts(reveal=True) if a.get("pass")]
-            acc = next((a for a in accs if a["user"] == user), None) or (accs[0] if accs else None)
-            if not acc:
-                return {"ok": False, "error": "Chưa có acc nào để đăng nhập ghi nhận."}
-            self.running, self.stop_flag, self.err, self.user = True, False, "", acc["user"]
+            acc = None
+            if user:
+                accs = [a for a in store.list_accounts(reveal=True) if a.get("pass")]
+                acc = next((a for a in accs if a["user"] == user), None)
+                if not acc:
+                    return {"ok": False, "error": f"Không thấy acc '{user}' (hoặc chưa có mật khẩu). Để trống = không cần đăng nhập."}
+            self.running, self.stop_flag, self.err, self.user = True, False, "", (acc["user"] if acc else "(không đăng nhập)")
             self.prev = None
-            threading.Thread(target=self._run, args=(cfg, acc, max(10, int(interval or 20))), daemon=True).start()
-        return {"ok": True, "user": acc["user"]}
+            try:
+                iv = max(0.3, float(interval or 1))
+            except Exception:
+                iv = 1.0
+            threading.Thread(target=self._run, args=(cfg, acc, iv), daemon=True).start()
+        return {"ok": True, "user": self.user}
 
     def stop(self):
         with self.lock:
@@ -101,7 +107,7 @@ class JPManager:
             self.prev = pool
         try:
             with HIST.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": int(now), "pool": pool}) + "\n")
+                f.write(json.dumps({"t": round(now, 2), "pool": pool}) + "\n")
         except Exception:
             pass
 
@@ -110,7 +116,7 @@ class JPManager:
         engine.debug_tag = "jp_"
         try:
             engine.start(light=True)
-            self.log(f"Bắt đầu ghi nhận quỹ JP bằng acc {acc['user']} (mỗi {interval}s)")
+            self.log("Bắt đầu ghi nhận quỹ JP " + (f"bằng acc {acc['user']}" if acc else "KHÔNG đăng nhập") + f" (gọi lại API mỗi {interval}s nếu tìm thấy)")
             engine.jp_watch(acc, interval, self._sample)
         except eng.Stopped:
             pass

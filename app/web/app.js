@@ -497,9 +497,9 @@ async function pollJP() {
   $("#jpLog").textContent = (r.log || []).join("\n") + (r.err ? "\nLỗi: " + r.err : "");
 }
 $("#jpStart").addEventListener("click", async () => {
-  const r = await api("/api/jp/start", { user: $("#jpUser").value.trim(), interval: Number($("#jpInt").value) || 20 });
+  const r = await api("/api/jp/start", { user: $("#jpUser").value.trim(), interval: Number($("#jpInt").value) || 1 });
   toast(r.ok ? "Đang ghi nhận quỹ JP bằng acc " + r.user : (r.error || "Lỗi"), !r.ok);
   pollJP();
 });
 $("#jpStop").addEventListener("click", async () => { await api("/api/jp/stop", {}); toast("Đang dừng ghi nhận..."); });
-setInterval(() => { if ($("#tab-track").classList.contains("active")) pollJP(); }, 4000);
+setInterval(() => { if ($("#tab-track").classList.contains("active")) pollJP(); }, 1500);

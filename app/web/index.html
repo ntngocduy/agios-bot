@@ -100,8 +100,8 @@
       <div class="card" id="jpCard">
         <h2>Quỹ JP (ghi nhận từ trang sự kiện)</h2>
         <div class="row gap wrap">
-          <div class="field"><label>Acc dùng để xem</label><input id="jpUser" placeholder="để trống = acc đầu tiên" autocomplete="off"></div>
-          <div class="field sm"><label>Mỗi (giây)</label><input id="jpInt" type="number" min="10" value="20"></div>
+          <div class="field"><label>Acc đăng nhập (tuỳ chọn)</label><input id="jpUser" placeholder="để trống = KHÔNG đăng nhập" autocomplete="off"></div>
+          <div class="field sm"><label>Gọi lại API mỗi (giây)</label><input id="jpInt" type="number" min="0.3" step="0.1" value="1"></div>
           <button class="btn primary" id="jpStart" type="button">▶ Bắt đầu ghi nhận</button>
           <button class="btn danger hidden" id="jpStop" type="button">■ Dừng</button>
         </div>
@@ -114,7 +114,7 @@
         </div>
         <p class="hint" id="jpProb">Cần ≥20 lần nổ để ước tính xác suất.</p>
         <pre class="log" id="jpLog" style="max-height:110px;min-height:40px"></pre>
-        <p class="hint">Chỉ đọc: đăng nhập, tải lại trang theo chu kỳ, đọc quỹ; không bấm quay. Lần đầu app lưu trang và danh sách API vào <code>data\debug\jp_*</code> để kiểm tra số quỹ lấy từ đâu. Xác suất chỉ là thống kê từ các lần nổ đã ghi, <b>không phải cam kết</b>.</p>
+        <p class="hint">Chỉ đọc, không bấm quay. Mặc định KHÔNG cần đăng nhập. App nghe WebSocket / API / thay đổi chữ của trang nên cập nhật gần như tức thời; nếu tìm được API quỹ thì tự gọi lại theo chu kỳ trên mà không tải lại trang. Lần đầu app lưu trang và danh sách API vào <code>data\debug\jp_*</code> để kiểm tra số quỹ lấy từ đâu. Xác suất chỉ là thống kê từ các lần nổ đã ghi, <b>không phải cam kết</b>.</p>
       </div>
       <div class="card">
         <div class="row gap wrap" style="margin-bottom:6px">
