@@ -1,0 +1,48 @@
+name: Release
+
+# Đẩy một tag dạng v1.2.3 lên GitHub là tự build Setup.exe + gói cập nhật và tạo bản phát hành.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build app package + runtime
+        run: python installer/build.py --version "${{ github.ref_name }}"
+
+      - name: Smoke test (runtime phải import được app)
+        shell: pwsh
+        run: |
+          $env:AGIOS_DATA = "$PWD\smoke-data"
+          & build\runtime\python.exe -c "import sys; sys.path.insert(0, 'build/app'); import playwright, server, engine, store, updater, secure; print('import OK')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" installer\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/AgiosBot-Setup.exe
+            dist/app-update.zip
+            dist/app-update.zip.sha256
