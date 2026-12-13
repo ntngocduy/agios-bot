@@ -476,3 +476,30 @@ async function pollChkLog() {
   }
 }
 setInterval(() => { if ($("#tab-track").classList.contains("active")) pollChkLog(); }, 1500);
+
+
+// ---------------------------------------------------------------- quỹ JP
+const fmtJ = (n) => (n == null ? "—" : Number(n).toLocaleString("vi-VN") + " FC");
+async function pollJP() {
+  const r = await api("/api/jp/state");
+  if (!r || r.error) return;
+  $("#jpStart").classList.toggle("hidden", !!r.running);
+  $("#jpStop").classList.toggle("hidden", !r.running);
+  const st = r.stats || {};
+  $("#jpPool").textContent = r.last && r.last.pool != null ? fmtJ(r.last.pool) : "—";
+  $("#jpCnt").textContent = st.count || 0;
+  $("#jpAvg").textContent = st.avg ? fmtJ(st.avg) : "—";
+  $("#jpRange").textContent = st.min ? `${fmtInt(st.min)} – ${fmtInt(st.max)}` : "—";
+  $("#jpGap").textContent = st.gap_avg || "—";
+  $("#jpProb").textContent = st.p_next
+    ? `Theo ${st.samples_above} lần nổ đã ghi cao hơn mức quỹ hiện tại: xác suất nổ trước khi quỹ thêm 500 FC = ${st.p_next["500"]}%, 1.000 FC = ${st.p_next["1000"]}%, 2.000 FC = ${st.p_next["2000"]}%, 4.000 FC = ${st.p_next["4000"]}%. Mức nổ kỳ vọng ≈ ${fmtInt(st.expected_level)} FC.`
+    : "Cần ≥20 lần nổ đã ghi (và quỹ hiện tại thấp hơn một số mức nổ) để ước tính xác suất.";
+  $("#jpLog").textContent = (r.log || []).join("\n") + (r.err ? "\nLỗi: " + r.err : "");
+}
+$("#jpStart").addEventListener("click", async () => {
+  const r = await api("/api/jp/start", { user: $("#jpUser").value.trim(), interval: Number($("#jpInt").value) || 20 });
+  toast(r.ok ? "Đang ghi nhận quỹ JP bằng acc " + r.user : (r.error || "Lỗi"), !r.ok);
+  pollJP();
+});
+$("#jpStop").addEventListener("click", async () => { await api("/api/jp/stop", {}); toast("Đang dừng ghi nhận..."); });
+setInterval(() => { if ($("#tab-track").classList.contains("active")) pollJP(); }, 4000);

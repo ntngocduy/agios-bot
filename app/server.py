@@ -320,6 +320,7 @@ class Ctx:
 
 MANAGER = RunManager()
 CHECKER = CheckManager(MANAGER)
+import jp  # noqa: E402
 
 
 def _light(info):
@@ -424,6 +425,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(store.list_accounts())
         if p == "/api/settings":
             return self._json(store.public_settings())
+        if p == "/api/jp/state":
+            return self._json(jp.JP.state())
         if p == "/api/check/log":
             return self._json(CHECKER.get_log(int((q.get("since") or ["0"])[0])))
         if p == "/api/log":
@@ -465,6 +468,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/jp/start":
+            return self._json(jp.JP.start(str(b.get("user", "")), b.get("interval")))
+        if p == "/api/jp/stop":
+            return self._json(jp.JP.stop())
         if p == "/api/check":
             return self._json(CHECKER.start(b.get("users")))
         if p == "/api/check/stop":

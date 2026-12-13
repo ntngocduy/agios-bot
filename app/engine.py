@@ -4,6 +4,7 @@ Mỗi acc: đăng nhập Garena + C2 -> (Auto GLXH: Leo rank, "Theo số trận"
 Tất cả lời gọi Playwright phải nằm trong cùng một luồng (luồng chạy engine).
 """
 import random
+import json
 import re
 import time
 from datetime import datetime
@@ -787,12 +788,7 @@ class Engine:
         self._dump_page(page, "share_khong_thay")
         return False
 
-    def read_event_balance(self, acc):
-        """Đọc FC, MC, Tổng điểm, lượt chơi miễn phí ở trang sự kiện, và bấm SHARE MISSION lấy lượt miễn phí.
-        TUYỆT ĐỐI không bấm nút chơi. Mỗi acc dùng một phiên trình duyệt sạch (đăng nhập, đọc, rồi đóng = đăng xuất)."""
-        url = (self.cfg.get("event_url") or "").strip()
-        if not url:
-            return {}
+    def _ev_launch(self):
         if self.evb is None:
             order = [self.cfg.get("browser", "msedge")] + [c for c in ("msedge", "chrome") if c != self.cfg.get("browser")]
             for ch in order:
@@ -806,6 +802,14 @@ class Engine:
                     continue
             if self.evb is None:
                 raise StepError("không mở được trình duyệt để đọc trang sự kiện")
+
+    def read_event_balance(self, acc):
+        """Đọc FC, MC, Tổng điểm, lượt chơi miễn phí ở trang sự kiện, và bấm SHARE MISSION lấy lượt miễn phí.
+        TUYỆT ĐỐI không bấm nút chơi. Mỗi acc dùng một phiên trình duyệt sạch (đăng nhập, đọc, rồi đóng = đăng xuất)."""
+        url = (self.cfg.get("event_url") or "").strip()
+        if not url:
+            return {}
+        self._ev_launch()
         ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})
         ctx.add_init_script(self._GUARD_INIT)
         page = ctx.new_page()
@@ -885,6 +889,97 @@ class Engine:
         except Exception:
             self._dump_page(page, f"su_kien_{acc['user']}")
             raise
+        finally:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------ ghi nhận quỹ JP (CHỈ ĐỌC, không bấm gì)
+    _JP_KEY = re.compile(r"jack|pool|quy|fund|special|dacbiet|prize|reward", re.I)
+    _JP_TXT = re.compile(r"(?:giải\s*đặc\s*biệt|jackpot|quỹ)[^\d\n]{0,40}([\d][\d.,]*)\s*FC", re.I)
+
+    def _jp_walk(self, obj, path="", out=None, depth=0):
+        out = [] if out is None else out
+        if depth > 6:
+            return out
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                self._jp_walk(v, f"{path}.{k}", out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj[:5]:
+                self._jp_walk(v, path + "[]", out, depth + 1)
+        elif isinstance(obj, (int, float)) and not isinstance(obj, bool) and self._JP_KEY.search(path.split(".")[-1] or ""):
+            out.append((path, obj))
+        return out
+
+    def jp_watch(self, acc, interval, on_sample):
+        """Mở trang sự kiện bằng acc, tải lại mỗi `interval` giây và ghi quỹ JP. KHÔNG bấm gì ngoài đăng nhập; chặn nút chơi như mọi nơi khác.
+        Lần đầu lưu danh sách API + trang vào debug để xem quỹ lấy từ đâu."""
+        url = (self.cfg.get("event_url") or "").strip()
+        if not url:
+            raise StepError("chưa nhập link trang sự kiện (Cài đặt)")
+        self._ev_launch()
+        ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})
+        ctx.add_init_script(self._GUARD_INIT)
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        api_seen, api_vals = {}, []
+
+        def on_resp(resp):
+            try:
+                ct = (resp.headers.get("content-type") or "")
+                if "json" not in ct or resp.request.resource_type not in ("xhr", "fetch"):
+                    return
+                u = resp.url.split("?")[0]
+                body = resp.text()
+                if u not in api_seen:
+                    api_seen[u] = body[:400]
+                data = json.loads(body)
+                api_vals.extend((u, p_, v) for p_, v in self._jp_walk(data))
+            except Exception:
+                pass
+        page.on("response", on_resp)
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            self.sleep(3)
+            if self._ev_state(page, 10) != "in":
+                self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena")
+                self._ev_login(ctx, page, acc, url)
+            first = True
+            while True:
+                api_vals.clear()
+                if not first:
+                    page.reload(wait_until="domcontentloaded")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=10000)
+                except Exception:
+                    pass
+                self.sleep(2)
+                text = self._ev_text(page)
+                if not self._IN.search(text):
+                    raise StepError("phiên trang sự kiện bị đăng xuất / hết hạn")
+                pool = src = None
+                m = self._JP_TXT.search(text)
+                if m:
+                    pool, src = store.parse_amount(m.group(1)), "chữ trên trang"
+                if pool is None and api_vals:
+                    u, p_, v = max(api_vals, key=lambda t: t[2])
+                    pool, src = int(v), f"API {u.split('/')[-1]}{p_}"
+                if first:
+                    first = False
+                    try:
+                        store.DEBUG_DIR.mkdir(exist_ok=True)
+                        (store.DEBUG_DIR / "jp_api.txt").write_text(
+                            "\n".join(f"{u}\n   {b}" for u, b in api_seen.items()) + f"\n\nGiá trị giống quỹ: {api_vals[:30]}", encoding="utf-8")
+                    except Exception:
+                        pass
+                    self._dump_page(page, "jp_trang")
+                    if pool is None:
+                        self.log("   (chưa tìm thấy số quỹ JP: đã lưu trang + danh sách API vào debug, gửi lại để chỉnh)")
+                if pool is not None:
+                    on_sample(pool, src)
+                self.sleep(max(5, interval))
         finally:
             try:
                 ctx.close()
