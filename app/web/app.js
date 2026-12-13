@@ -64,6 +64,7 @@ function showTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
   if (name === "results") loadResults();
   if (name === "accounts") loadAccounts();
+  if (name === "track") loadTrack();
   if (name === "settings") loadSettings();
 }
 $$("#nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -246,7 +247,25 @@ async function loadSettings() {
   $("#s_browser").value = s.browser;
   $("#s_discord_mode").value = s.discord_mode || "each";
   SECRET_KEYS.forEach((k) => { const el = $("#s_" + k); el.value = ""; el.placeholder = s[k + "_set"] ? "đã lưu (để trống = giữ)" : ""; });
+  extraBots = (s.extra_bots || []).map((b) => ({ user: b.user, pass: "", pass_set: b.pass_set }));
+  renderBots();
 }
+
+let extraBots = [];
+function renderBots() {
+  $("#extraBots").replaceChildren(...extraBots.map((b, i) => h("div", { class: "row gap wrap bot-row" },
+    h("span", { class: "botno" }, "Bot " + (i + 2)),
+    h("div", { class: "field" }, h("label", {}, "Tên đăng nhập bot"),
+      h("input", { value: b.user, autocomplete: "off", oninput: (e) => (b.user = e.target.value) })),
+    h("div", { class: "field" }, h("label", {}, "Mật khẩu bot"),
+      h("input", { type: "password", value: b.pass, autocomplete: "new-password", placeholder: b.pass_set ? "đã lưu (để trống = giữ)" : "", oninput: (e) => (b.pass = e.target.value) })),
+    h("span", { class: "x", title: "Xóa bot này", onclick: () => { extraBots.splice(i, 1); renderBots(); } }, "✕"))));
+}
+$("#addBot").addEventListener("click", () => {
+  if (extraBots.length >= 9) return toast("Tối đa 10 bot.", true);
+  extraBots.push({ user: "", pass: "", pass_set: false });
+  renderBots();
+});
 
 $("#saveSet").addEventListener("click", async () => {
   const body = { browser: $("#s_browser").value, discord_mode: $("#s_discord_mode").value };
@@ -254,6 +273,7 @@ $("#saveSet").addEventListener("click", async () => {
   NUM_KEYS.forEach((k) => (body[k] = parseInt($("#s_" + k).value, 10) || 0));
   BOOL_KEYS.forEach((k) => (body[k] = $("#s_" + k).checked));
   SECRET_KEYS.forEach((k) => (body[k] = $("#s_" + k).value));
+  body.extra_bots = extraBots.map((b) => ({ user: b.user, pass: b.pass }));
   const res = await api("/api/settings", body);
   if (res.ok) { toast("Đã lưu cài đặt."); loadSettings(); }
 });
@@ -272,14 +292,19 @@ $("#openData").addEventListener("click", async () => {
 });
 
 $("#checkUpd").addEventListener("click", async () => {
-  await $("#saveSet").click();
-  $("#updMsg").textContent = "Đang kiểm tra...";
-  setTimeout(async () => {
+  const msg = $("#updMsg");
+  msg.textContent = "Đang kiểm tra...";
+  try {
+    const body = { update_repo: $("#s_update_repo").value, auto_check_updates: $("#s_auto_check_updates").checked };
+    if ($("#s_github_token").value) body.github_token = $("#s_github_token").value;
+    await api("/api/settings", body);
     const r = await api("/api/update/check", {});
     const u = r.update || {};
-    $("#updMsg").textContent = u.error ? u.error : (u.available ? `Có bản mới ${u.latest} (đang dùng ${u.current}).` : `Đang dùng bản mới nhất (${u.current}).`);
+    msg.textContent = u.error ? u.error : (u.available ? `Có bản mới ${u.latest} (đang dùng ${u.current}).` : `Đang dùng bản mới nhất (${u.current}).`);
     poll();
-  }, 400);
+  } catch (e) {
+    msg.textContent = "Không kiểm tra được: " + e;
+  }
 });
 
 async function applyUpdate() {
@@ -308,3 +333,54 @@ $("#updateBanner").addEventListener("click", applyUpdate);
   setInterval(pollLog, 1000);
   setInterval(async () => { if (!lastState || !lastState.running) { const a = await api("/api/accounts"); if (Array.isArray(a)) { accounts = a; $("#accCount").textContent = a.length; renderGroupSel(); } } }, 8000);
 })();
+
+
+// ---------------------------------------------------------------- theo dõi
+const fmtInt = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("vi-VN"));
+function shortAmt(n) {
+  if (!n) return "0";
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  return fmtInt(n);
+}
+
+async function saveProfile(user, field, value) {
+  const r = await api("/api/profile/set", { user, [field]: value });
+  if (!r.ok) toast(r.error || "Không lưu được.", true);
+  else toast("Đã lưu " + (field === "fc" ? "FC" : "LV") + " của " + user + ".");
+  loadTrack();
+}
+
+async function loadTrack() {
+  const [accs, st] = await Promise.all([api("/api/accounts"), api("/api/state")]);
+  if (!Array.isArray(accs)) return;
+  const today = (st && st.today) || {};
+  let done = 0, fc = 0, bp = 0, svip = 0;
+  const rows = accs.map((a) => {
+    const p = a.profile || {};
+    const t = today[a.user];
+    if (t && t.status === "xong") done++;
+    fc += p.fc || 0; bp += p.bp || 0; if (p.svip) svip++;
+    const cell = (field, val, cls) => h("input", { class: "cell " + (cls || ""), value: val == null ? "" : val, placeholder: "—",
+      onchange: (e) => saveProfile(a.user, field, e.target.value),
+      onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
+    return h("tr", {},
+      h("td", {}, a.user), h("td", {}, a.group),
+      h("td", {}, p.name || "—"),
+      h("td", {}, cell("level", p.level, "sm")),
+      h("td", {}, p.svip == null ? "—" : h("span", { class: p.svip ? "svip-y" : "svip-n" }, p.svip ? "SVIP" : "không")),
+      h("td", { class: "num", title: p.bp != null ? fmtInt(p.bp) : "" }, p.bp_text ? p.bp_text + " BP" : "—"),
+      h("td", {}, cell("fc", p.fc, "")),
+      h("td", { class: "num" }, fmtInt(p.phieu)),
+      h("td", {}, chip(t ? t.status : "")),
+      h("td", { class: "small" }, p.updated || ""));
+  });
+  $("#trkTbl tbody").replaceChildren(...rows);
+  $("#stDone").textContent = done;
+  $("#stLeft").textContent = Math.max(0, accs.filter((a) => a.enabled).length - done);
+  $("#stFc").textContent = fmtInt(fc);
+  $("#stBp").textContent = shortAmt(bp);
+  $("#stSvip").textContent = svip;
+}
+
+setInterval(() => { if ($("#tab-track").classList.contains("active") && !document.activeElement.classList.contains("cell")) loadTrack(); }, 10000);

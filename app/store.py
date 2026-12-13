@@ -30,6 +30,7 @@ SETTINGS_FILE = DATA / "settings.json"
 ACCOUNTS_FILE = DATA / "accounts.json"
 RESULTS_FILE = DATA / "results.csv"
 SWITCH_FILE = DATA / "switch_state.json"
+PROFILES_FILE = DATA / "profiles.json"
 PROFILE_DIR = DATA / "profile"
 DEBUG_DIR = DATA / "debug"
 
@@ -59,6 +60,7 @@ DEFAULT_SETTINGS = {
     "discord_webhook": "",
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
+    "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]
 }
 
 
@@ -83,6 +85,8 @@ def get_settings(decrypt=True) -> dict:
         if decrypt:
             for k in SECRET_KEYS:
                 s[k] = secure.decrypt(s.get(k, ""))
+            s["extra_bots"] = [{"user": b.get("user", ""), "pass": secure.decrypt(b.get("pass", ""))}
+                               for b in (s.get("extra_bots") or []) if isinstance(b, dict)]
         return s
 
 
@@ -91,14 +95,41 @@ def public_settings() -> dict:
     for k in SECRET_KEYS:
         s[k + "_set"] = bool(s.get(k))
         s[k] = ""
+    s["extra_bots"] = [{"user": b.get("user", ""), "pass_set": bool(b.get("pass"))}
+                       for b in (s.get("extra_bots") or []) if isinstance(b, dict)]
     return s
+
+
+def get_bots(cfg: dict) -> list:
+    """Danh sách bot agios sẽ chạy: bot 1 (cài đặt chính) + các bot thêm. Cần cfg đã giải mã."""
+    bots = [{"user": cfg.get("agios_user", ""), "pass": cfg.get("agios_pass", "")}]
+    for b in cfg.get("extra_bots") or []:
+        if b.get("user") and b.get("pass"):
+            bots.append({"user": b["user"], "pass": b["pass"]})
+    return bots
+
+
+def profile_dir(idx: int = 0) -> Path:
+    return PROFILE_DIR if idx == 0 else DATA / f"profile_bot{idx + 1}"
 
 
 def save_settings(changes: dict) -> dict:
     with _lock:
         s = get_settings(decrypt=False)
+        if "extra_bots" in changes:
+            old = {b.get("user"): b.get("pass", "") for b in (s.get("extra_bots") or []) if isinstance(b, dict)}
+            main_user = str(changes.get("agios_user", s.get("agios_user", ""))).strip()
+            out, seen = [], {main_user}
+            for b in (changes.get("extra_bots") or [])[:9]:
+                u = str(b.get("user", "")).strip()
+                if not u or u in seen:
+                    continue
+                seen.add(u)
+                pw = str(b.get("pass", "") or "")
+                out.append({"user": u, "pass": secure.encrypt(pw) if pw else old.get(u, "")})
+            s["extra_bots"] = out
         for k, v in changes.items():
-            if k not in DEFAULT_SETTINGS:
+            if k not in DEFAULT_SETTINGS or k == "extra_bots":
                 continue
             if k in SECRET_KEYS:
                 if v:  # để trống = giữ nguyên
@@ -127,8 +158,10 @@ def _load_accounts() -> list:
 def list_accounts(reveal=False) -> list:
     with _lock:
         out = []
+        profs = get_profiles()
         for a in _load_accounts():
-            item = {"user": a["user"], "group": a.get("group", ""), "enabled": a.get("enabled", True)}
+            item = {"user": a["user"], "group": a.get("group", ""), "enabled": a.get("enabled", True),
+                    "profile": profs.get(a["user"], {})}
             if reveal:
                 item["pass"] = secure.decrypt(a.get("pass", ""))
                 item["c2"] = secure.decrypt(a.get("c2", ""))
@@ -223,9 +256,84 @@ def today_status() -> dict:
 
 
 # ------------------------------------------------------------------ giới hạn đổi acc
-def load_switch_state() -> dict:
-    return _read_json(SWITCH_FILE, {})
+def _switch_file(idx: int = 0) -> Path:
+    return SWITCH_FILE if idx == 0 else DATA / f"switch_state_{idx + 1}.json"
 
 
-def save_switch_state(d: dict):
-    _write_json(SWITCH_FILE, d)
+def load_switch_state(idx: int = 0) -> dict:
+    return _read_json(_switch_file(idx), {})
+
+
+def save_switch_state(d: dict, idx: int = 0):
+    with _lock:
+        _write_json(_switch_file(idx), d)
+
+
+# ------------------------------------------------------------------ hồ sơ acc (lv, tên, BP, FC, SVIP...)
+PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "phieu")
+
+
+def get_profiles() -> dict:
+    return _read_json(PROFILES_FILE, {})
+
+
+def parse_amount(text):
+    """'66.948M' -> 66948000 ; '1,234,567' -> 1234567 ; '12.5K' -> 12500. Không hiểu thì trả None."""
+    t = str(text or "").strip().upper().replace(" ", "")
+    m = re.fullmatch(r"(\d[\d.,]*?)([KMB]?)", t)
+    if not m:
+        return None
+    num, unit = m.group(1), m.group(2)
+    if unit:
+        if "," in num and "." not in num and num.count(",") == 1:
+            num = num.replace(",", ".")
+        else:
+            num = num.replace(",", "")
+        try:
+            return int(round(float(num) * {"K": 1e3, "M": 1e6, "B": 1e9}[unit]))
+        except ValueError:
+            return None
+    digits = re.sub(r"[.,]", "", num)
+    return int(digits) if digits.isdigit() else None
+
+
+def update_profile(user: str, data: dict):
+    """Ghi đè từng trường có giá trị (trường None/rỗng thì giữ giá trị cũ)."""
+    with _lock:
+        profs = get_profiles()
+        p = profs.get(user, {})
+        for k in PROFILE_FIELDS:
+            v = data.get(k)
+            if v is None or v == "":
+                continue
+            p[k] = v
+        p["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if data.get("fc") is not None:
+            p["fc_updated"] = p["updated"]
+        profs[user] = p
+        _write_json(PROFILES_FILE, profs)
+        return p
+
+
+def set_profile_manual(user: str, fc=None, level=None):
+    """Người dùng tự sửa FC / cấp trên giao diện."""
+    with _lock:
+        profs = get_profiles()
+        p = profs.get(user, {})
+        if fc is not None:
+            if str(fc).strip() == "":
+                p.pop("fc", None); p.pop("fc_text", None)
+            else:
+                n = parse_amount(fc)
+                if n is None:
+                    raise ValueError("FC phải là số (ví dụ 1234567 hoặc 1.2M)")
+                p["fc"], p["fc_text"] = n, str(fc).strip()
+                p["fc_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if level is not None:
+            if str(level).strip() == "":
+                p.pop("level", None)
+            else:
+                p["level"] = int(str(level).strip())
+        profs[user] = p
+        _write_json(PROFILES_FILE, profs)
+        return p

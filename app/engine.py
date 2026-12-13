@@ -40,10 +40,15 @@ class Stopped(Exception):
 
 
 class Engine:
-    def __init__(self, cfg, log, should_stop):
+    def __init__(self, cfg, log, should_stop, bot_index=0, bot_user=None, bot_pass=None):
         self.cfg = cfg
         self.log = log
         self._stop = should_stop
+        self.bot_index = bot_index
+        self.bot_user = cfg.get("agios_user", "") if bot_user is None else bot_user
+        self.bot_pass = cfg.get("agios_pass", "") if bot_pass is None else bot_pass
+        self.debug_tag = f"bot{bot_index + 1}_" if bot_index else ""
+        self.fc_dumped = False
         self.pw = None
         self.ctx = None
         self.page = None
@@ -124,7 +129,7 @@ class Engine:
     def dump_debug(self, acc, step):
         try:
             store.DEBUG_DIR.mkdir(exist_ok=True)
-            base = store.DEBUG_DIR / f"{acc}_{step}_{datetime.now():%H%M%S}"
+            base = store.DEBUG_DIR / f"{self.debug_tag}{acc}_{step}_{datetime.now():%H%M%S}"
             self.page.screenshot(path=str(base) + ".png", full_page=True)
             base.with_suffix(".html").write_text(self.page.content(), encoding="utf-8")
             self.log(f"   đã lưu ảnh lỗi: {base.name}.png")
@@ -144,7 +149,7 @@ class Engine:
                 kw = dict(headless=bool(self.cfg["headless"]), viewport={"width": 1400, "height": 900})
                 if ch in ("msedge", "chrome"):
                     kw["channel"] = ch
-                self.ctx = self.pw.chromium.launch_persistent_context(str(store.PROFILE_DIR), **kw)
+                self.ctx = self.pw.chromium.launch_persistent_context(str(store.profile_dir(self.bot_index)), **kw)
                 self.log(f"Đã mở trình duyệt ({ch})")
                 break
             except Exception as e:  # noqa
@@ -189,11 +194,11 @@ class Engine:
             if pw.count() and pw.first.is_visible():
                 if logged_in_once:
                     raise StepError("đăng nhập bot xong nhưng lại bị đưa về trang đăng nhập")
-                if not c["agios_user"] or not c["agios_pass"]:
+                if not self.bot_user or not self.bot_pass:
                     raise StepError("chưa nhập tài khoản bot agios (tab Cài đặt)")
                 self.log("Bot agios: đăng nhập...")
-                self.page.locator("#u, input[name=username]").first.fill(c["agios_user"])
-                pw.first.fill(c["agios_pass"])
+                self.page.locator("#u, input[name=username]").first.fill(self.bot_user)
+                pw.first.fill(self.bot_pass)
                 self.click_text("Đăng nhập")
                 logged_in_once = True
                 self.sleep(2)
@@ -270,7 +275,7 @@ class Engine:
 
     def wait_switch_slot(self, name):
         """Agios chỉ cho đổi acc Garena mỗi 5 phút. Đăng nhập lại cùng acc thì không bị giới hạn."""
-        st = store.load_switch_state()
+        st = store.load_switch_state(self.bot_index)
         if st.get("last_acc") == name:
             return
         left = st.get("last_switch", 0) + self.cfg["garena_switch_seconds"] - time.time()
@@ -322,7 +327,7 @@ class Engine:
         end = time.time() + 25
         while time.time() < end:
             if self.session_state() == "in":
-                store.save_switch_state({"last_switch": time.time(), "last_acc": name})
+                store.save_switch_state({"last_switch": time.time(), "last_acc": name}, self.bot_index)
                 return
             self.sleep(0.5)
         raise StepError("đăng nhập xong nhưng không thấy phiên Garena")
@@ -400,6 +405,112 @@ class Engine:
             self.sleep(3)
         return f"đã bấm quay nhưng còn {self.event_count()} lượt (trước {before})"
 
+    # ------------------------------------------------------------ hồ sơ acc (thanh trên cùng + FC)
+    _GOLD_JS = """() => {
+        const out = [];
+        for (const e of document.querySelectorAll('body *')) {
+            if (e.children.length === 0 && e.textContent.trim() === 'SVIP' && e.offsetParent !== null) {
+                let n = e;
+                for (let i = 0; i < 3 && n; i++, n = n.parentElement) {
+                    const cs = getComputedStyle(n);
+                    out.push(cs.color, cs.borderTopColor);
+                }
+                break;
+            }
+        }
+        return out;
+    }"""
+
+    @staticmethod
+    def _is_gold(rgb):
+        m = re.match(r"rgba?\((\d+),\s*(\d+),\s*(\d+)", rgb or "")
+        if not m:
+            return False
+        r, g, b = map(int, m.groups())
+        return r >= 170 and g >= 110 and b <= 140 and r - b >= 90
+
+    def read_header(self):
+        """Đọc thanh trên cùng của bot: tên in-game, LV, SVIP, phiếu, BP. Trả về dict (chỉ gồm phần đọc được)."""
+        t = self.body()
+        out = {}
+        m = re.search(r"(\S+)\s+LV\s*(\d+)", t)
+        if m:
+            out["name"], out["level"] = m.group(1), int(m.group(2))
+        m = re.search(r"(\d[\d.,]*\s*[KMBkmb]?)\s*BP\b", t)
+        if m:
+            txt = re.sub(r"\s+", "", m.group(1))
+            out["bp_text"], out["bp"] = txt, store.parse_amount(txt)
+        m = re.search(r"(\d[\d.,]*)\s*phiếu", t)
+        if m:
+            out["phieu"] = store.parse_amount(m.group(1))
+        try:
+            colors = self.page.evaluate(self._GOLD_JS)
+            if colors:
+                out["svip"] = any(self._is_gold(c) for c in colors)
+        except Exception:
+            pass
+        return out
+
+    def read_fc(self, acc):
+        """Mở Sự kiện > Săn JP, bấm 'Đọc lại FC' (nếu có) rồi đọc số FC. Trả về (số, chữ) hoặc None."""
+        self.click_text("Sự kiện")
+        self.sleep(1)
+        self.click_text("Săn JP", 10)
+        self.sleep(2)
+        for loc in (self.page.get_by_role("button", name=re.compile(r"đọc\s*lại", re.I)),
+                    self.page.get_by_text(re.compile(r"đọc\s*lại", re.I))):
+            for i in range(loc.count()):
+                el = loc.nth(i)
+                if el.is_visible():
+                    el.click()
+                    self.log("   Săn JP: đã bấm 'Đọc lại FC'")
+                    self.sleep(4)
+                    break
+            else:
+                continue
+            break
+        t = self.body()
+        for rx in (r"\bFC\b\s*[:：]?\s*(\d[\d.,]*\s*[KMBkmb]?)(?![\w.,])", r"(\d[\d.,]*\s*[KMBkmb]?)\s*FC\b"):
+            for m in re.finditer(rx, t):
+                txt = re.sub(r"\s+", "", m.group(1))
+                val = store.parse_amount(txt)
+                if val is not None:
+                    return val, txt
+        if not self.fc_dumped:  # lưu lại trang để chỉnh cách đọc nếu bố cục khác
+            self.fc_dumped = True
+            try:
+                store.DEBUG_DIR.mkdir(exist_ok=True)
+                base = store.DEBUG_DIR / f"{self.debug_tag}san_jp_{acc}"
+                self.page.screenshot(path=str(base) + ".png", full_page=True)
+                base.with_suffix(".html").write_text(self.page.content(), encoding="utf-8")
+                base.with_suffix(".txt").write_text(t, encoding="utf-8")
+                self.log(f"   không đọc được FC, đã lưu trang vào debug\\{base.name}.*")
+            except Exception:
+                pass
+        return None
+
+    def collect_profile(self, acc, with_fc=True):
+        prof = {}
+        try:
+            prof.update(self.read_header())
+        except Stopped:
+            raise
+        except Exception as e:  # noqa
+            self.log(f"   (không đọc được thông tin acc: {str(e)[:80]})")
+        if with_fc:
+            try:
+                r = self.read_fc(acc)
+                if r:
+                    prof["fc"], prof["fc_text"] = r
+            except Stopped:
+                raise
+            except Exception as e:  # noqa
+                self.log(f"   (không đọc được FC: {str(e)[:80]})")
+        shown = {k: prof[k] for k in ("name", "level", "svip", "bp_text", "fc_text", "phieu") if k in prof}
+        if shown:
+            self.log("   Hồ sơ: " + ", ".join(f"{k}={v}" for k, v in shown.items()))
+        return prof
+
     # ------------------------------------------------------------ một acc
     def run_account(self, acc, mode, n_override=None):
         c = self.cfg
@@ -419,6 +530,8 @@ class Engine:
             step = "su_kien"
             row["event"] = self.run_events()
             self.log(f"   Sự kiện: {row['event']}")
+            step = "ho_so"
+            row["_profile"] = self.collect_profile(name)
             step = "dang_xuat"
             self.garena_logout()
             row["status"] = "xong"
@@ -435,6 +548,11 @@ class Engine:
             self.log(f"   LỖI ở bước {step}: {e}")
             self.dump_debug(name, step)
             try:
+                if "_profile" not in row and step != "dang_nhap":
+                    row["_profile"] = self.collect_profile(name, with_fc=False)
+            except Exception:
+                pass
+            try:
                 if self.fresh_page() == "in":
                     self.garena_logout()
             except Exception:
@@ -443,14 +561,21 @@ class Engine:
         self.log(f"   -> {row['status']}")
         return row
 
-    def run(self, accounts, mode, n_override, on_row, on_start):
-        """Chạy lần lượt các acc. on_start(user) / on_row(row) để giao diện cập nhật."""
+    def run_queue(self, next_acc, mode, n_override, on_row, on_start):
+        """Lấy acc từ hàng đợi chung (next_acc() trả về acc hoặc None) và chạy lần lượt."""
         pause = self.cfg["pause_between_accounts"]
         try:
             self.start()
             self.ensure_agios_login()
-            for i, acc in enumerate(accounts):
+            first = True
+            while True:
                 self.check()
+                acc = next_acc()
+                if acc is None:
+                    return
+                if not first:
+                    self.sleep(random.uniform(*pause))
+                first = False
                 on_start(acc["user"])
                 try:
                     row = self.run_account(acc, mode, n_override)
@@ -458,10 +583,14 @@ class Engine:
                     on_row(s.row)
                     raise Stopped()
                 on_row(row)
-                if i < len(accounts) - 1:
-                    self.sleep(random.uniform(*pause))
         finally:
             self.close()
+
+    def run(self, accounts, mode, n_override, on_row, on_start):
+        """Chạy lần lượt một danh sách acc bằng bot này."""
+        items = list(accounts)
+        lock_pop = lambda: items.pop(0) if items else None  # noqa
+        self.run_queue(lock_pop, mode, n_override, on_row, on_start)
 
 
 class _StoppedWithRow(Exception):

@@ -32,6 +32,8 @@ class RunManager:
         self.live = {}
         self.lines = []
         self.t0 = 0.0
+        self.queue = []
+        self.active = set()
         self.base = 0  # số dòng đã bị cắt bỏ khỏi đầu danh sách
 
     def log(self, msg):
@@ -60,14 +62,20 @@ class RunManager:
             if mode not in ("full", "gifts"):
                 mode = "full"
             cfg = store.get_settings()
+            bots = [b for b in store.get_bots(cfg) if b["user"] and b["pass"]]
+            if not bots:
+                return {"ok": False, "error": "Chưa nhập tài khoản bot agios (tab Cài đặt)."}
+            bots = bots[:max(1, len(accounts))]
+            self.queue = list(accounts)
+            self.active = set()
             self.stop_flag = False
             self.running = True
             self.mode, self.total, self.done, self.current = mode, len(accounts), 0, ""
             self.live = {a["user"]: {"status": "chờ", "note": ""} for a in accounts}
             self.cfg = cfg
-            self.thread = threading.Thread(target=self._work, args=(cfg, accounts, mode, matches), daemon=True)
+            self.thread = threading.Thread(target=self._work, args=(cfg, accounts, mode, matches, bots), daemon=True)
             self.thread.start()
-        return {"ok": True, "total": len(accounts)}
+        return {"ok": True, "total": len(accounts), "bots": len(bots)}
 
     def stop(self):
         with self.lock:
@@ -77,35 +85,67 @@ class RunManager:
         self.log("Đã nhận lệnh dừng, đang dừng...")
         return {"ok": True}
 
+    def next_acc(self):
+        with self.lock:
+            if self.stop_flag or not self.queue:
+                return None
+            return self.queue.pop(0)
+
     def _on_start(self, user):
-        self.current = user
-        self.live[user] = {"status": "đang chạy", "note": ""}
+        with self.lock:
+            self.active.add(user)
+            self.current = ", ".join(sorted(self.active))
+            self.live[user] = {"status": "đang chạy", "note": ""}
 
     def _on_row(self, row):
+        prof = row.pop("_profile", None)
         store.append_result(row)
-        self.live[row["acc"]] = {"status": row["status"], "note": row["note"]}
-        self.done += 1
-        self.current = ""
+        if prof:
+            try:
+                store.update_profile(row["acc"], prof)
+            except Exception as e:  # noqa
+                self.log(f"(không lưu được hồ sơ {row['acc']}: {e})")
+        with self.lock:
+            self.live[row["acc"]] = {"status": row["status"], "note": row["note"]}
+            self.done += 1
+            self.active.discard(row["acc"])
+            self.current = ", ".join(sorted(self.active))
         try:
-            notify.account_done(row, getattr(self, "cfg", None))
+            full = store.get_profiles().get(row["acc"], {})
+            notify.account_done(row, getattr(self, "cfg", None), full)
         except Exception as e:  # noqa
             self.log(f"(Discord) lỗi: {e}")
 
-    def _work(self, cfg, accounts, mode, matches):
-        self.log(f"Bắt đầu chạy {len(accounts)} acc, chế độ: {'chỉ nhận quà' if mode == 'gifts' else 'đầy đủ (GLXH + quà)'}")
-        self.t0 = time.time()
-        crashed = ""
-        engine = eng.Engine(cfg, self.log, lambda: self.stop_flag)
+    def _run_bot(self, idx, bot, nbots, cfg, mode, matches, problems):
+        tag = f"[Bot {idx + 1}] " if nbots > 1 else ""
+        engine = eng.Engine(cfg, lambda m: self.log(tag + m), lambda: self.stop_flag, idx, bot["user"], bot["pass"])
         try:
-            engine.run(accounts, mode, matches, self._on_row, self._on_start)
+            engine.run_queue(self.next_acc, mode, matches, self._on_row, self._on_start)
         except eng.Stopped:
-            self.log("Đã dừng.")
+            pass
         except Exception as e:  # noqa
-            crashed = str(e)
-            self.log(f"LỖI: {e}")
+            problems.append(f"{tag}{e}")
+            self.log(f"{tag}LỖI: {e}")
             h = eng.hint_for(str(e))
             if h:
                 self.log(f"   → gợi ý: {h}")
+
+    def _work(self, cfg, accounts, mode, matches, bots):
+        label = "chỉ nhận quà" if mode == "gifts" else "đầy đủ (GLXH + quà)"
+        self.log(f"Bắt đầu chạy {len(accounts)} acc bằng {len(bots)} bot, chế độ: {label}")
+        self.t0 = time.time()
+        problems = []
+        try:
+            ths = [threading.Thread(target=self._run_bot, args=(i, b, len(bots), cfg, mode, matches, problems), daemon=True)
+                   for i, b in enumerate(bots)]
+            for i, t in enumerate(ths):
+                t.start()
+                if i < len(ths) - 1:
+                    time.sleep(3)  # mở lần lượt cho đỡ nặng máy
+            for t in ths:
+                t.join()
+            if self.stop_flag:
+                self.log("Đã dừng.")
         finally:
             for u, v in self.live.items():
                 if v["status"] in ("chờ", "đang chạy"):
@@ -121,7 +161,7 @@ class RunManager:
                     self.log(f"      → gợi ý: {h}")
             self.log("=" * 40)
             try:
-                notify.run_summary(self.live, "chỉ nhận quà" if mode == "gifts" else "đầy đủ (GLXH + quà)", time.time() - self.t0, cfg, crashed)
+                notify.run_summary(self.live, label, time.time() - self.t0, cfg, " | ".join(problems)[:300])
             except Exception as e:  # noqa
                 self.log(f"(Discord) lỗi: {e}")
             with self.lock:
@@ -281,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
                 if sys.platform == "win32":
                     os.startfile(str(store.DATA))  # noqa
                 return self._json({"ok": True, "path": str(store.DATA)})
+            except Exception as e:  # noqa
+                return self._json({"ok": False, "error": str(e)})
+        if p == "/api/profile/set":
+            try:
+                prof = store.set_profile_manual(str(b.get("user", "")), fc=b.get("fc"), level=b.get("level"))
+                return self._json({"ok": True, "profile": prof})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
         if p == "/api/discord/test":

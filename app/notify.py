@@ -92,7 +92,35 @@ def _send(cfg, url, title, desc, color, mention=False, fields=None):
     _enqueue(url, payload)
 
 
-def account_done(row: dict, cfg=None):
+def _fmt_int(n):
+    try:
+        return f"{int(n):,}".replace(",", ".")
+    except Exception:
+        return str(n)
+
+
+def profile_fields(prof: dict):
+    """Các ô ngắn gọn: Tên, Lv, SVIP, BP, FC."""
+    prof = prof or {}
+    f = []
+    if prof.get("name"):
+        f.append({"name": "Tên in-game", "value": str(prof["name"]), "inline": True})
+    if prof.get("level") is not None:
+        f.append({"name": "Lv", "value": str(prof["level"]), "inline": True})
+    if prof.get("svip") is not None:
+        f.append({"name": "SVIP", "value": "Có" if prof["svip"] else "Không", "inline": True})
+    if prof.get("bp_text") or prof.get("bp") is not None:
+        f.append({"name": "BP", "value": str(prof.get("bp_text") or _fmt_int(prof["bp"])), "inline": True})
+    if prof.get("fc") is not None:
+        f.append({"name": "FC", "value": _fmt_int(prof["fc"]), "inline": True})
+    elif prof.get("fc_text"):
+        f.append({"name": "FC", "value": str(prof["fc_text"]), "inline": True})
+    if prof.get("phieu") is not None:
+        f.append({"name": "Phiếu", "value": _fmt_int(prof["phieu"]), "inline": True})
+    return f
+
+
+def account_done(row: dict, cfg=None, profile=None):
     c = _cfg(cfg)
     if not c:
         return
@@ -109,7 +137,7 @@ def account_done(row: dict, cfg=None):
     if row.get("note"):
         parts.append(str(row["note"]))
     _send(cfg, url, f"{'✅' if ok else '⚠️'} {row.get('acc', '?')} — {row.get('status', '')}",
-          "\n".join(parts) or "—", GREEN if ok else RED, mention=not ok)
+          "\n".join(parts) or "—", GREEN if ok else RED, mention=not ok, fields=profile_fields(profile))
 
 
 def run_summary(live: dict, mode_label: str, seconds: float, cfg=None, crashed: str = ""):

@@ -13,6 +13,7 @@
     <nav id="nav">
       <button data-tab="run" class="active"><i>▶</i> Chạy</button>
       <button data-tab="accounts"><i>👥</i> Tài khoản <span class="badge" id="accCount">0</span></button>
+      <button data-tab="track"><i>📊</i> Theo dõi</button>
       <button data-tab="results"><i>📋</i> Kết quả</button>
       <button data-tab="settings"><i>⚙</i> Cài đặt</button>
     </nav>
@@ -93,6 +94,27 @@
       </dialog>
     </section>
 
+    <!-- THEO DÕI -->
+    <section id="tab-track" class="tab">
+      <h1>Theo dõi acc</h1>
+      <div class="card">
+        <div class="stats">
+          <div class="stat"><small>Đã xong hôm nay</small><b id="stDone">0</b></div>
+          <div class="stat"><small>Còn lại</small><b id="stLeft">0</b></div>
+          <div class="stat"><small>Tổng FC</small><b id="stFc">0</b></div>
+          <div class="stat"><small>Tổng BP</small><b id="stBp">0</b></div>
+          <div class="stat"><small>Acc SVIP</small><b id="stSvip">0</b></div>
+        </div>
+        <p class="hint">Mỗi lần chạy xong một acc, app tự đọc tên in-game, LV, SVIP, BP, phiếu (thanh trên cùng của bot) và số FC (tab Sự kiện &gt; Săn JP, bấm "Đọc lại FC"), rồi ghi vào bảng này. Ô FC và LV có thể gõ tay để sửa, bấm Enter hoặc rời ô để lưu.</p>
+        <div class="tbl-wrap">
+          <table id="trkTbl">
+            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- KẾT QUẢ -->
     <section id="tab-results" class="tab">
       <h1>Kết quả</h1>
@@ -117,10 +139,14 @@
       <h1>Cài đặt</h1>
       <div class="card">
         <h2>Tài khoản bot agios.top</h2>
-        <div class="row gap wrap">
+        <div class="row gap wrap bot-row">
+          <span class="botno">Bot 1</span>
           <div class="field"><label>Tên đăng nhập bot</label><input id="s_agios_user" autocomplete="off"></div>
           <div class="field"><label>Mật khẩu bot</label><input id="s_agios_pass" type="password" autocomplete="new-password" placeholder=""></div>
         </div>
+        <div id="extraBots"></div>
+        <div class="row gap"><button class="btn" id="addBot" type="button">+ Thêm bot</button></div>
+        <p class="hint">Mỗi bot là một tài khoản agios.top riêng, chạy cùng lúc trong cửa sổ trình duyệt riêng; các acc được chia dần cho bot nào đang rảnh. Mỗi bot vẫn bị agios giới hạn 5 phút/lần đổi acc, nên thêm bot = chạy nhanh hơn gần đúng bấy nhiêu lần. Mặc định chỉ dùng 1 bot.</p>
       </div>
       <div class="card">
         <h2>Chạy</h2>
