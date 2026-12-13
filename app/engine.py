@@ -670,7 +670,8 @@ class Engine:
             if pwd is None:
                 self.sleep(1)
         if pwd is None:
-            raise StepError("không thấy ô đăng nhập Garena trên trang sự kiện")
+            seen = re.sub(r"\s+", " ", " ".join(self._ev_text(pg) for pg in ctx.pages)).strip()
+            raise StepError(f"không thấy ô mật khẩu Garena sau khi bấm Đăng nhập (trang: {page.url[:60]}; chữ: {seen[:60]!r})")
         user = frame.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=submit]):not([type=radio]):visible").first
         user.fill(acc["user"])
         pwd.fill(acc["pass"])
@@ -723,36 +724,67 @@ class Engine:
             out["free_turns"] = int(mfr.group(1))
         return out
 
+    _SHARE_JS = r"""() => {
+      const re1 = /share\s*mission/i, re2 = /share|chia\s*s[ẻe]/i;
+      const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+        return r.width > 8 && r.height > 8 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.pointerEvents !== 'none'; };
+      const keyOf = (e) => [(e.children.length === 0 ? (e.innerText || e.textContent || '') : ''), e.getAttribute('alt'), e.getAttribute('title'),
+        e.getAttribute('aria-label'), e.id, (typeof e.className === 'string' ? e.className : ''), e.getAttribute('src'), e.getAttribute('href'),
+        getComputedStyle(e).backgroundImage].filter(Boolean).join(' ');
+      let best = null;
+      for (const rank of [re1, re2]) {
+        let cand = [];
+        for (const e of document.querySelectorAll('body *')) {
+          if (/^(SCRIPT|STYLE|HTML|BODY|HEAD|META|LINK)$/.test(e.tagName)) continue;
+          const k = keyOf(e);
+          if (k.length > 200 || !rank.test(k)) continue;
+          if (!vis(e)) continue;
+          const r = e.getBoundingClientRect();
+          cand.push({e, area: r.width * r.height});
+        }
+        if (cand.length) { cand.sort((x, y) => x.area - y.area); best = cand[0].e; break; }
+      }
+      if (!best) return null;
+      best.scrollIntoView({block: 'center', inline: 'center'});
+      const r = best.getBoundingClientRect();
+      return {x: r.x + r.width / 2, y: r.y + r.height / 2, tag: best.tagName, w: r.width, h: r.height};
+    }"""
+
     def _ev_share(self, ctx, page):
-        """Bấm SHARE MISSION (chỉ bấm vào nút, không chia sẻ thật) để nhận lượt chơi miễn phí. Đóng cửa sổ chia sẻ nếu bật ra."""
-        for fr in page.frames:
-            try:
-                loc = fr.get_by_text(re.compile(r"share\s*mission", re.I))
-                for i in range(loc.count()):
-                    if not loc.nth(i).is_visible():
-                        continue
-                    bb = loc.nth(i).bounding_box()
-                    if not bb:
-                        continue
-                    x, y = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
-                    if fr != page.main_frame:
-                        fb = fr.frame_element().bounding_box()
-                        x, y = x + fb["x"], y + fb["y"]
-                    if not self._ev_click(page, x, y, "SHARE MISSION"):
-                        return False
-                    self.sleep(3)
-                    for pg in list(ctx.pages):
-                        if pg is not page:
-                            try:
-                                pg.close()
-                            except Exception:
-                                pass
-                    self.log("   đã bấm SHARE MISSION (không chia sẻ thật)")
-                    return True
-            except Stopped:
-                raise
-            except Exception:
-                continue
+        """Bấm SHARE MISSION (chỉ bấm vào nút, không chia sẻ thật) để nhận lượt chơi miễn phí. Đóng cửa sổ chia sẻ nếu bật ra.
+        Tìm theo chữ, rồi theo alt/title/class/ảnh nền (nút có thể là hình ảnh). Trả True nếu đã bấm."""
+        for attempt in range(2):
+            for fr in page.frames:
+                try:
+                    pos = fr.evaluate(self._SHARE_JS)
+                except Exception:
+                    continue
+                if not pos:
+                    continue
+                self.sleep(0.5)
+                try:
+                    pos = fr.evaluate(self._SHARE_JS) or pos   # lấy lại toạ độ sau khi cuộn
+                except Exception:
+                    pass
+                x, y = pos["x"], pos["y"]
+                if fr != page.main_frame:
+                    fb = fr.frame_element().bounding_box()
+                    x, y = x + fb["x"], y + fb["y"]
+                if not self._ev_click(page, x, y, "SHARE MISSION"):
+                    self.log("   (SHARE MISSION bị chặn bởi lớp bảo vệ nút chơi: không bấm)")
+                    return False
+                self.sleep(3)
+                for pg in list(ctx.pages):
+                    if pg is not page:
+                        try:
+                            pg.close()
+                        except Exception:
+                            pass
+                self.log("   đã bấm SHARE MISSION (không chia sẻ thật)")
+                return True
+            self.sleep(2)
+        self.log("   (không tìm thấy nút SHARE MISSION trên trang: đã lưu trang vào debug)")
+        self._dump_page(page, "share_khong_thay")
         return False
 
     def read_event_balance(self, acc):
@@ -784,7 +816,15 @@ class Engine:
             st = self._ev_state(page, 10)
             if st != "in":
                 self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena" if st == "out" else "   chưa rõ trạng thái đăng nhập, thử đăng nhập")
-                self._ev_login(ctx, page, acc, url)
+                try:
+                    self._ev_login(ctx, page, acc, url)
+                except StepError as e:
+                    if "không thấy ô mật khẩu" not in str(e):
+                        raise
+                    self.log("   chưa thấy ô mật khẩu -> tải lại trang và thử đăng nhập lần 2")
+                    page.goto(url, wait_until="domcontentloaded")
+                    self.sleep(4)
+                    self._ev_login(ctx, page, acc, url)
             self.sleep(1)
             if not self._IN.search(self._ev_text(page)):
                 raise StepError("không xác nhận được đã đăng nhập trang sự kiện (không thấy nút ĐĂNG XUẤT)")

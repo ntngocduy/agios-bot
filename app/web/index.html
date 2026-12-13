@@ -100,6 +100,7 @@
       <div class="card">
         <div class="row gap wrap" style="margin-bottom:6px">
           <button class="btn primary" id="chkAll" type="button" title="Đăng nhập từng acc ở trang sự kiện, đọc FC/MC rồi đóng (= đăng xuất). Chạy song song, KHÔNG cần đợi đợt nuôi acc.">🔎 Kiểm tra FC / MC tất cả acc</button>
+          <button class="btn" id="chkSel" type="button" title="Chỉ kiểm tra FC/MC các acc đã tick ở đầu hàng">🔎 Kiểm tra acc đã tick (<span id="selN">0</span>)</button>
           <button class="btn danger hidden" id="chkStop" type="button">■ Dừng kiểm tra</button>
           <button class="btn" id="refInfoAll" type="button" title="Đăng nhập từng acc vào bot agios để đọc LV, BP, SVIP, phiếu rồi đọc FC/MC. Chỉ làm được khi không đang nuôi acc; mỗi acc cách nhau 5 phút (luật agios).">↻ Cập nhật đủ thông tin (qua agios)</button>
           <span class="small" id="chkInfo"></span>
@@ -117,7 +118,7 @@
           <pre id="chkLog" class="log" style="max-height:150px;min-height:60px"></pre></details>
         <div class="tbl-wrap">
           <table id="trkTbl">
-            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Lượt free</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
+            <thead><tr><th style="width:28px"><input type="checkbox" id="selAll" title="Tick / bỏ tick tất cả"></th><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Lượt free</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

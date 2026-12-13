@@ -370,6 +370,16 @@ function shortAmt(n) {
   return fmtInt(n);
 }
 
+const SELECTED = new Set();
+let TRK_USERS = [];
+function updSel() {
+  $("#selN").textContent = SELECTED.size;
+  $("#chkSel").disabled = SELECTED.size === 0;
+  const all = $("#selAll");
+  all.checked = TRK_USERS.length > 0 && TRK_USERS.every((u) => SELECTED.has(u));
+  all.indeterminate = !all.checked && SELECTED.size > 0;
+}
+
 async function loadTrack() {
   const [accs, st] = await Promise.all([api("/api/accounts"), api("/api/state")]);
   if (!Array.isArray(accs)) return;
@@ -377,13 +387,19 @@ async function loadTrack() {
   const chk = (st && st.check) || {};
   renderCheck(chk);
   let done = 0, fc = 0, mc = 0, bp = 0, svip = 0;
+  TRK_USERS = accs.map((a) => a.user);
+  for (const u of [...SELECTED]) if (!TRK_USERS.includes(u)) SELECTED.delete(u);
   const rows = accs.map((a) => {
     const p = a.profile || {};
     const t = today[a.user];
     const ck = chk.live && chk.live[a.user];
     if (t && t.status === "xong") done++;
     fc += p.fc || 0; mc += p.mc || 0; bp += p.bp || 0; if (p.svip) svip++;
+    const cb = h("input", { type: "checkbox", title: "Tick để chọn acc này" });
+    cb.checked = SELECTED.has(a.user);
+    cb.addEventListener("change", () => { cb.checked ? SELECTED.add(a.user) : SELECTED.delete(a.user); updSel(); });
     return h("tr", {},
+      h("td", {}, cb),
       h("td", {}, a.user), h("td", {}, a.group),
       h("td", {}, p.name || "—"),
       h("td", { class: "num" }, p.level != null ? p.level : "—"),
@@ -406,7 +422,13 @@ async function loadTrack() {
   $("#stMc").textContent = fmtInt(mc);
   $("#stBp").textContent = shortAmt(bp);
   $("#stSvip").textContent = svip;
+  updSel();
 }
+$("#selAll").addEventListener("change", (e) => {
+  TRK_USERS.forEach((u) => (e.target.checked ? SELECTED.add(u) : SELECTED.delete(u)));
+  document.querySelectorAll("#trkTbl tbody input[type=checkbox]").forEach((c) => (c.checked = e.target.checked));
+  updSel();
+});
 
 setInterval(() => { if ($("#tab-track").classList.contains("active") && true) loadTrack(); }, 10000);
 
@@ -422,6 +444,7 @@ $("#refInfoAll").addEventListener("click", () => runRefresh("info", null));
 
 function renderCheck(c) {
   $("#chkAll").classList.toggle("hidden", !!c.running);
+  $("#chkSel").classList.toggle("hidden", !!c.running);
   $("#chkStop").classList.toggle("hidden", !c.running);
   $("#chkInfo").textContent = c.running ? `Đang kiểm tra ${c.done || 0}/${c.total || 0} acc...` : "";
 }
@@ -432,6 +455,7 @@ async function runCheck(users) {
   loadTrack();
 }
 $("#chkAll").addEventListener("click", () => runCheck(null));
+$("#chkSel").addEventListener("click", () => { if (SELECTED.size) runCheck([...SELECTED]); });
 $("#chkStop").addEventListener("click", async () => {
   const r = await api("/api/check/stop", {});
   toast(r.ok ? "Đang dừng kiểm tra..." : (r.error || "Lỗi"), !r.ok);
