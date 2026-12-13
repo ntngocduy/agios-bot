@@ -232,10 +232,10 @@ $("#csvLink").addEventListener("click", async (e) => {
 });
 
 // ---------------------------------------------------------------- cài đặt
-const TEXT_KEYS = ["agios_user", "update_repo"];
+const TEXT_KEYS = ["agios_user", "update_repo", "discord_user_id"];
 const NUM_KEYS = ["matches_min", "matches_max", "minutes_per_match", "garena_switch_seconds"];
-const BOOL_KEYS = ["headless", "auto_check_updates"];
-const SECRET_KEYS = ["agios_pass", "github_token"];
+const BOOL_KEYS = ["headless", "auto_check_updates", "discord_enabled"];
+const SECRET_KEYS = ["agios_pass", "github_token", "discord_webhook"];
 
 async function loadSettings() {
   const s = await api("/api/settings");
@@ -244,17 +244,26 @@ async function loadSettings() {
   NUM_KEYS.forEach((k) => ($("#s_" + k).value = s[k]));
   BOOL_KEYS.forEach((k) => ($("#s_" + k).checked = !!s[k]));
   $("#s_browser").value = s.browser;
+  $("#s_discord_mode").value = s.discord_mode || "each";
   SECRET_KEYS.forEach((k) => { const el = $("#s_" + k); el.value = ""; el.placeholder = s[k + "_set"] ? "đã lưu (để trống = giữ)" : ""; });
 }
 
 $("#saveSet").addEventListener("click", async () => {
-  const body = { browser: $("#s_browser").value };
+  const body = { browser: $("#s_browser").value, discord_mode: $("#s_discord_mode").value };
   TEXT_KEYS.forEach((k) => (body[k] = $("#s_" + k).value));
   NUM_KEYS.forEach((k) => (body[k] = parseInt($("#s_" + k).value, 10) || 0));
   BOOL_KEYS.forEach((k) => (body[k] = $("#s_" + k).checked));
   SECRET_KEYS.forEach((k) => (body[k] = $("#s_" + k).value));
   const res = await api("/api/settings", body);
   if (res.ok) { toast("Đã lưu cài đặt."); loadSettings(); }
+});
+
+$("#discordTest").addEventListener("click", async () => {
+  const typed = $("#s_discord_webhook").value.trim();
+  $("#discordMsg").textContent = "Đang gửi...";
+  const r = await api("/api/discord/test", { url: typed });
+  $("#discordMsg").textContent = r.ok ? "Đã gửi! Kiểm tra kênh Discord. Nhớ bấm Lưu để giữ cài đặt." : (r.error || "Không gửi được.");
+  toast(r.ok ? "Đã gửi tin thử." : (r.error || "Lỗi"), !r.ok);
 });
 
 $("#openData").addEventListener("click", async () => {

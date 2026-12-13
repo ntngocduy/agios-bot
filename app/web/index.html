@@ -136,6 +136,18 @@
         <p class="hint">Agios chỉ cho đổi acc Garena mỗi 5 phút, nên app tự chờ giữa các acc (305 giây). Chế độ "Chỉ nhận quà" vì thế mất khoảng 5 phút mỗi acc.</p>
       </div>
       <div class="card">
+        <h2>Thông báo Discord</h2>
+        <div class="row gap wrap">
+          <div class="field"><label class="check"><input type="checkbox" id="s_discord_enabled"> Bật thông báo Discord</label></div>
+          <div class="field" style="flex:2;min-width:280px"><label>Link Webhook</label><input id="s_discord_webhook" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/..."></div>
+          <div class="field"><label>Gửi khi</label>
+            <select id="s_discord_mode"><option value="each">Mỗi acc xong + tổng kết</option><option value="errors">Chỉ acc lỗi + tổng kết</option><option value="summary">Chỉ tổng kết cuối đợt</option></select></div>
+          <div class="field"><label>ID Discord của bạn (để được @ khi lỗi, tùy chọn)</label><input id="s_discord_user_id" inputmode="numeric" autocomplete="off"></div>
+          <div class="field"><button class="btn" id="discordTest" type="button">Gửi tin thử</button></div>
+        </div>
+        <p class="hint" id="discordMsg">Discord: vào kênh muốn nhận tin → Chỉnh sửa kênh → Tích hợp → Webhook → Webhook mới → Sao chép URL Webhook. Link này cho phép ai có nó gửi tin vào kênh, nên đừng đưa cho người khác.</p>
+      </div>
+      <div class="card">
         <h2>Cập nhật</h2>
         <div class="row gap wrap">
           <div class="field"><label>Kho GitHub (chu-so-huu/ten-kho)</label><input id="s_update_repo" placeholder="vi-du/agios-bot" autocomplete="off"></div>

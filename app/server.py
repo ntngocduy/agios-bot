@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import engine as eng
+import notify
 import store
 import updater
 
@@ -30,6 +31,7 @@ class RunManager:
         self.done = 0
         self.live = {}
         self.lines = []
+        self.t0 = 0.0
         self.base = 0  # số dòng đã bị cắt bỏ khỏi đầu danh sách
 
     def log(self, msg):
@@ -62,6 +64,7 @@ class RunManager:
             self.running = True
             self.mode, self.total, self.done, self.current = mode, len(accounts), 0, ""
             self.live = {a["user"]: {"status": "chờ", "note": ""} for a in accounts}
+            self.cfg = cfg
             self.thread = threading.Thread(target=self._work, args=(cfg, accounts, mode, matches), daemon=True)
             self.thread.start()
         return {"ok": True, "total": len(accounts)}
@@ -83,15 +86,22 @@ class RunManager:
         self.live[row["acc"]] = {"status": row["status"], "note": row["note"]}
         self.done += 1
         self.current = ""
+        try:
+            notify.account_done(row, getattr(self, "cfg", None))
+        except Exception as e:  # noqa
+            self.log(f"(Discord) lỗi: {e}")
 
     def _work(self, cfg, accounts, mode, matches):
         self.log(f"Bắt đầu chạy {len(accounts)} acc, chế độ: {'chỉ nhận quà' if mode == 'gifts' else 'đầy đủ (GLXH + quà)'}")
+        self.t0 = time.time()
+        crashed = ""
         engine = eng.Engine(cfg, self.log, lambda: self.stop_flag)
         try:
             engine.run(accounts, mode, matches, self._on_row, self._on_start)
         except eng.Stopped:
             self.log("Đã dừng.")
         except Exception as e:  # noqa
+            crashed = str(e)
             self.log(f"LỖI: {e}")
             h = eng.hint_for(str(e))
             if h:
@@ -110,6 +120,10 @@ class RunManager:
                 if h:
                     self.log(f"      → gợi ý: {h}")
             self.log("=" * 40)
+            try:
+                notify.run_summary(self.live, "chỉ nhận quà" if mode == "gifts" else "đầy đủ (GLXH + quà)", time.time() - self.t0, cfg, crashed)
+            except Exception as e:  # noqa
+                self.log(f"(Discord) lỗi: {e}")
             with self.lock:
                 self.running = False
                 self.current = ""
@@ -269,6 +283,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/discord/test":
+            url = str(b.get("url") or "").strip() or store.get_settings().get("discord_webhook", "")
+            err = notify.send_test(url)
+            return self._json({"ok": not err, "error": err})
         if p == "/api/update/check":
             info = check_update_bg()
             return self._json({"ok": True, "update": _light(info)})

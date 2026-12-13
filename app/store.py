@@ -35,7 +35,7 @@ DEBUG_DIR = DATA / "debug"
 
 RESULT_FIELDS = ["date", "time", "acc", "mode", "matches_target", "matches_played", "event", "status", "note"]
 
-SECRET_KEYS = ("agios_pass", "github_token")
+SECRET_KEYS = ("agios_pass", "github_token", "discord_webhook")
 
 DEFAULT_SETTINGS = {
     "base_url": "https://agios.top/",
@@ -55,6 +55,10 @@ DEFAULT_SETTINGS = {
     "update_api_base": "https://api.github.com",
     "github_token": "",
     "auto_check_updates": True,
+    "discord_enabled": False,
+    "discord_webhook": "",
+    "discord_mode": "each",       # each | errors | summary
+    "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
 }
 
 
