@@ -102,13 +102,14 @@
           <div class="stat"><small>Đã xong hôm nay</small><b id="stDone">0</b></div>
           <div class="stat"><small>Còn lại</small><b id="stLeft">0</b></div>
           <div class="stat"><small>Tổng FC</small><b id="stFc">0</b></div>
+          <div class="stat"><small>Tổng MC</small><b id="stMc">0</b></div>
           <div class="stat"><small>Tổng BP</small><b id="stBp">0</b></div>
           <div class="stat"><small>Acc SVIP</small><b id="stSvip">0</b></div>
         </div>
-        <p class="hint">Bảng này do app tự điền: cuối mỗi chu kỳ của một acc, app đọc tên in-game, LV, SVIP, BP, phiếu (thanh trên cùng của bot) và số FC (Sự kiện &gt; Săn JP &gt; Đọc lại FC) rồi ghi vào đây. Không cần nhập tay.</p>
+        <p class="hint">Bảng này do app tự điền: cuối mỗi chu kỳ của một acc, app đọc tên in-game, LV, SVIP, BP, phiếu (thanh trên cùng của bot) rồi mở trang sự kiện (link ở Cài đặt) để đọc FC, MC, tổng điểm. Không cần nhập tay.</p>
         <div class="tbl-wrap">
           <table id="trkTbl">
-            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th></tr></thead>
+            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -160,6 +161,13 @@
           <div class="field"><label class="check"><input type="checkbox" id="s_headless"> Chạy ẩn trình duyệt</label></div>
         </div>
         <p class="hint">Agios chỉ cho đổi acc Garena mỗi 5 phút, nên app tự chờ giữa các acc (305 giây). Chế độ "Chỉ nhận quà" vì thế mất khoảng 5 phút mỗi acc.</p>
+      </div>
+      <div class="card">
+        <h2>Đọc FC / MC (trang sự kiện)</h2>
+        <div class="row gap wrap">
+          <div class="field" style="flex:1;min-width:320px"><label>Link trang sự kiện có ô FC / MC</label><input id="s_event_url" autocomplete="off" placeholder="https://..."></div>
+        </div>
+        <p class="hint">Cuối mỗi acc, app mở link này trong một cửa sổ trình duyệt riêng, đăng nhập Garena bằng chính acc đó, bấm làm mới FC/MC rồi đọc số. Để trống = không đọc. Nếu Garena đòi captcha/OTP thì app dừng bước này và báo lỗi, không tự vượt.</p>
       </div>
       <div class="card">
         <h2>Thông báo Discord</h2>

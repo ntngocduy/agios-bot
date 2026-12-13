@@ -259,7 +259,7 @@ $("#csvLink").addEventListener("click", async (e) => {
 });
 
 // ---------------------------------------------------------------- cài đặt
-const TEXT_KEYS = ["agios_user", "update_repo", "discord_user_id"];
+const TEXT_KEYS = ["agios_user", "update_repo", "discord_user_id", "event_url"];
 const NUM_KEYS = ["matches_min", "matches_max", "minutes_per_match", "garena_switch_seconds"];
 const BOOL_KEYS = ["headless", "auto_check_updates", "discord_enabled"];
 const SECRET_KEYS = ["agios_pass", "github_token", "discord_webhook"];
@@ -374,12 +374,12 @@ async function loadTrack() {
   const [accs, st] = await Promise.all([api("/api/accounts"), api("/api/state")]);
   if (!Array.isArray(accs)) return;
   const today = (st && st.today) || {};
-  let done = 0, fc = 0, bp = 0, svip = 0;
+  let done = 0, fc = 0, mc = 0, bp = 0, svip = 0;
   const rows = accs.map((a) => {
     const p = a.profile || {};
     const t = today[a.user];
     if (t && t.status === "xong") done++;
-    fc += p.fc || 0; bp += p.bp || 0; if (p.svip) svip++;
+    fc += p.fc || 0; mc += p.mc || 0; bp += p.bp || 0; if (p.svip) svip++;
     return h("tr", {},
       h("td", {}, a.user), h("td", {}, a.group),
       h("td", {}, p.name || "—"),
@@ -387,6 +387,8 @@ async function loadTrack() {
       h("td", {}, p.svip == null ? "—" : h("span", { class: p.svip ? "svip-y" : "svip-n" }, p.svip ? "SVIP" : "không")),
       h("td", { class: "num", title: p.bp != null ? fmtInt(p.bp) : "" }, p.bp_text ? p.bp_text + " BP" : "—"),
       h("td", { class: "num", title: p.fc_text || "" }, fmtInt(p.fc)),
+      h("td", { class: "num" }, fmtInt(p.mc)),
+      h("td", { class: "num" }, fmtInt(p.event_points)),
       h("td", { class: "num" }, fmtInt(p.phieu)),
       h("td", {}, chip(t ? t.status : "")),
       h("td", { class: "small" }, p.updated || ""));
@@ -395,6 +397,7 @@ async function loadTrack() {
   $("#stDone").textContent = done;
   $("#stLeft").textContent = Math.max(0, accs.filter((a) => a.enabled).length - done);
   $("#stFc").textContent = fmtInt(fc);
+  $("#stMc").textContent = fmtInt(mc);
   $("#stBp").textContent = shortAmt(bp);
   $("#stSvip").textContent = svip;
 }

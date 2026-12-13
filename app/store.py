@@ -60,6 +60,7 @@ DEFAULT_SETTINGS = {
     "discord_webhook": "",
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
+    "event_url": "",              # trang sự kiện có ô FC/MC (đọc số dư ở cuối mỗi acc)
     "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]
 }
 
@@ -290,11 +291,16 @@ def save_switch_state(d: dict, idx: int = 0):
 
 
 # ------------------------------------------------------------------ hồ sơ acc (lv, tên, BP, FC, SVIP...)
-PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "phieu")
+PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "fc_src", "phieu")
 
 
 def get_profiles() -> dict:
-    return _read_json(PROFILES_FILE, {})
+    profs = _read_json(PROFILES_FILE, {})
+    for p in profs.values():  # FC đọc nhầm ở bản cũ (không có nguồn "event") thì bỏ
+        if p.get("fc_src") != "event":
+            for k in ("fc", "fc_text", "fc_updated"):
+                p.pop(k, None)
+    return profs
 
 
 def parse_amount(text):

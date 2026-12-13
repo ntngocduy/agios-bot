@@ -48,7 +48,7 @@ class Engine:
         self.bot_user = cfg.get("agios_user", "") if bot_user is None else bot_user
         self.bot_pass = cfg.get("agios_pass", "") if bot_pass is None else bot_pass
         self.debug_tag = f"bot{bot_index + 1}_" if bot_index else ""
-        self.fc_dumped = False
+        self.evb = None
         self.pw = None
         self.ctx = None
         self.page = None
@@ -168,6 +168,11 @@ class Engine:
             pass
 
     def close(self):
+        try:
+            if self.evb:
+                self.evb.close()
+        except Exception:
+            pass
         try:
             if self.ctx:
                 self.ctx.close()
@@ -502,45 +507,168 @@ class Engine:
             pass
         return out
 
-    def read_fc(self, acc):
-        """Mở Sự kiện > Săn JP, bấm 'Đọc lại FC' (nếu có) rồi đọc số FC. Trả về (số, chữ) hoặc None."""
-        self.click_text("Sự kiện")
-        self.sleep(1)
-        self.click_text("Săn JP", 10)
-        self.sleep(2)
-        for loc in (self.page.get_by_role("button", name=re.compile(r"đọc\s*lại", re.I)),
-                    self.page.get_by_text(re.compile(r"đọc\s*lại", re.I))):
-            for i in range(loc.count()):
-                el = loc.nth(i)
-                if el.is_visible():
-                    el.click()
-                    self.log("   Săn JP: đã bấm 'Đọc lại FC'")
-                    self.sleep(4)
+    # ------------------------------------------------------------ số dư FC / MC trên trang sự kiện chính thức
+    _BAL_FC = re.compile(r"\bFC:\s*(\d[\d.,]*)")
+    _BAL_MC = re.compile(r"\bMC:\s*(\d[\d.,]*)")
+    _BAL_PT = re.compile(r"Tổng điểm:\s*(\d[\d.,]*)", re.I)
+    _ICON_JS = r"""(kind) => {
+        const rx = new RegExp('^\\s*' + kind + ':');
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node = null;
+        while (w.nextNode()) {
+            const n = w.currentNode;
+            if (rx.test(n.nodeValue) && n.parentElement && n.parentElement.offsetParent !== null) { node = n; break; }
+        }
+        if (!node) return null;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const t = range.getBoundingClientRect();
+        const midY = t.y + t.height / 2;
+        let root = node.parentElement, icons = [];
+        for (let i = 0; i < 5 && root; i++, root = root.parentElement) {
+            icons = [...root.querySelectorAll('img,svg,i,button,a,[class*=reload],[class*=refresh]')]
+                .filter((e) => e.offsetParent !== null || e.tagName.toLowerCase() === 'svg');
+            if (icons.length) break;
+        }
+        let best = null, bd = 1e9;
+        for (const e of icons) {
+            const r = e.getBoundingClientRect();
+            const dy = Math.abs(r.y + r.height / 2 - midY);
+            if (dy > Math.max(14, t.height) || r.x < t.x) continue;
+            const d = r.x - t.right + dy * 3;
+            if (d < bd) { bd = d; best = r; }
+        }
+        return best ? [best.x + best.width / 2, best.y + best.height / 2] : [t.right + 14, midY];
+    }"""
+
+    def _dump_page(self, page, tag):
+        try:
+            store.DEBUG_DIR.mkdir(exist_ok=True)
+            base = store.DEBUG_DIR / f"{self.debug_tag}{tag}_{datetime.now():%H%M%S}"
+            page.screenshot(path=str(base) + ".png", full_page=True)
+            base.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+            base.with_suffix(".txt").write_text(page.inner_text("body"), encoding="utf-8")
+            self.log(f"   đã lưu trang vào debug\\{base.name}.*")
+        except Exception:
+            pass
+
+    def _ev_text(self, page):
+        try:
+            return page.inner_text("body")
+        except Exception:
+            return ""
+
+    def _ev_wait_balance(self, page, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if self._BAL_FC.search(self._ev_text(page)):
+                return True
+            self.sleep(1)
+        return False
+
+    def _ev_login(self, ctx, page, acc, url):
+        """Đăng nhập Garena trên trang sự kiện. KHÔNG tự vượt captcha/OTP: gặp thì báo lỗi."""
+        trig = page.get_by_text(re.compile(r"^\s*(đăng nhập|login)\s*$", re.I))
+        for i in range(trig.count()):
+            if trig.nth(i).is_visible():
+                trig.nth(i).click()
+                break
+        frame = pwd = None
+        end = time.time() + 30
+        while time.time() < end and pwd is None:
+            for pg in ctx.pages:
+                for fr in pg.frames:
+                    try:
+                        loc = fr.locator("input[type=password]:visible")
+                        if loc.count():
+                            frame, pwd = fr, loc.first
+                            break
+                    except Exception:
+                        pass
+                if pwd:
                     break
-            else:
-                continue
-            break
-        t = self.body()
-        for rx in (r"\bFC\b\s*[:：]?\s*(\d[\d.,]*\s*[KMBkmb]?)(?![\w.,])", r"(\d[\d.,]*\s*[KMBkmb]?)\s*FC\b"):
-            for m in re.finditer(rx, t):
-                txt = re.sub(r"\s+", "", m.group(1))
-                val = store.parse_amount(txt)
-                if val is not None:
-                    return val, txt
-        if not self.fc_dumped:  # lưu lại trang để chỉnh cách đọc nếu bố cục khác
-            self.fc_dumped = True
+            if pwd is None:
+                self.sleep(1)
+        if pwd is None:
+            raise StepError("không thấy ô đăng nhập Garena trên trang sự kiện")
+        user = frame.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=submit]):not([type=radio]):visible").first
+        user.fill(acc["user"])
+        pwd.fill(acc["pass"])
+        btn = frame.locator("button[type=submit]:visible, input[type=submit]:visible, button:visible:has-text('Đăng nhập'), button:visible:has-text('Login')")
+        if btn.count():
+            btn.first.click()
+        else:
+            pwd.press("Enter")
+        end = time.time() + 45
+        while time.time() < end:
+            if self._BAL_FC.search(self._ev_text(page)):
+                return
+            texts = " ".join(self._ev_text(pg) for pg in ctx.pages)
+            if re.search(r"sai (tên|tài khoản|mật khẩu)|không đúng|incorrect|invalid password", texts, re.I):
+                raise StepError("Garena báo sai tài khoản/mật khẩu")
+            if re.search(r"captcha|recaptcha|xác minh|verification|mã xác thực|\bOTP\b", texts, re.I):
+                raise StepError("Garena yêu cầu xác minh (captcha/OTP): app không tự vượt được, hãy đăng nhập tay acc này một lần")
+            if time.time() > end - 25 and page.url.rstrip("/") != url.rstrip("/") and not self._BAL_FC.search(self._ev_text(page)):
+                try:
+                    page.goto(url, wait_until="domcontentloaded")
+                except Exception:
+                    pass
+            self.sleep(2)
+        raise StepError("đăng nhập Garena xong nhưng không thấy ô FC/MC trên trang sự kiện")
+
+    def read_event_balance(self, acc):
+        """Đọc FC, MC, Tổng điểm trên trang sự kiện (ô trong khung đỏ). Mỗi acc dùng một phiên trình duyệt sạch."""
+        url = (self.cfg.get("event_url") or "").strip()
+        if not url:
+            return {}
+        if self.evb is None:
+            order = [self.cfg.get("browser", "msedge")] + [c for c in ("msedge", "chrome") if c != self.cfg.get("browser")]
+            for ch in order:
+                try:
+                    kw = dict(headless=bool(self.cfg["headless"]))
+                    if ch in ("msedge", "chrome"):
+                        kw["channel"] = ch
+                    self.evb = self.pw.chromium.launch(**kw)
+                    break
+                except Exception:
+                    continue
+            if self.evb is None:
+                raise StepError("không mở được trình duyệt để đọc trang sự kiện")
+        ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            self.sleep(3)
+            if not self._ev_wait_balance(page, 6):
+                self._ev_login(ctx, page, acc, url)
+            self.sleep(1)
+            for kind in ("FC", "MC"):
+                pos = page.evaluate(self._ICON_JS, kind)
+                if pos:
+                    page.mouse.click(pos[0], pos[1])
+                    self.sleep(3)
+            t = self._ev_text(page)
+            mfc, mmc, mpt = self._BAL_FC.search(t), self._BAL_MC.search(t), self._BAL_PT.search(t)
+            if not mfc:
+                self._dump_page(page, f"su_kien_{acc['user']}")
+                raise StepError("không đọc được FC trên trang sự kiện")
+            out = {"fc": store.parse_amount(mfc.group(1)), "fc_text": mfc.group(1), "fc_src": "event"}
+            if mmc:
+                out["mc"], out["mc_text"] = store.parse_amount(mmc.group(1)), mmc.group(1)
+            if mpt:
+                out["event_points"] = store.parse_amount(mpt.group(1))
+            return out
+        except Exception:
+            self._dump_page(page, f"su_kien_{acc['user']}")
+            raise
+        finally:
             try:
-                store.DEBUG_DIR.mkdir(exist_ok=True)
-                base = store.DEBUG_DIR / f"{self.debug_tag}san_jp_{acc}"
-                self.page.screenshot(path=str(base) + ".png", full_page=True)
-                base.with_suffix(".html").write_text(self.page.content(), encoding="utf-8")
-                base.with_suffix(".txt").write_text(t, encoding="utf-8")
-                self.log(f"   không đọc được FC, đã lưu trang vào debug\\{base.name}.*")
+                ctx.close()
             except Exception:
                 pass
-        return None
 
-    def collect_profile(self, acc, with_fc=True):
+    def collect_profile(self, acc, with_fc=False):
         prof = {}
         try:
             prof.update(self.read_header())
@@ -548,16 +676,7 @@ class Engine:
             raise
         except Exception as e:  # noqa
             self.log(f"   (không đọc được thông tin acc: {str(e)[:80]})")
-        if with_fc:
-            try:
-                r = self.read_fc(acc)
-                if r:
-                    prof["fc"], prof["fc_text"] = r
-            except Stopped:
-                raise
-            except Exception as e:  # noqa
-                self.log(f"   (không đọc được FC: {str(e)[:80]})")
-        shown = {k: prof[k] for k in ("name", "level", "svip", "bp_text", "fc_text", "phieu") if k in prof}
+        shown = {k: prof[k] for k in ("name", "level", "svip", "bp_text", "phieu") if k in prof}
         if shown:
             self.log("   Hồ sơ: " + ", ".join(f"{k}={v}" for k, v in shown.items()))
         return prof
@@ -597,6 +716,17 @@ class Engine:
             step = "dang_xuat"
             self.garena_logout()
             row["status"] = "xong"
+            step = "so_du_fc"
+            try:
+                bal = self.read_event_balance(acc)
+                if bal:
+                    row["_profile"].update(bal)
+                    self.log(f"   Số dư sự kiện: FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}")
+            except Stopped:
+                raise
+            except Exception as e:  # noqa
+                self.log(f"   (không đọc được FC/MC ở trang sự kiện: {str(e)[:120]})")
+                row["note"] = ("không đọc được FC/MC: " + str(e)[:120]).strip()
             if not gifts_only and isinstance(row["matches_played"], int) and row["matches_played"] < n:
                 row["status"] = "thiếu trận"
                 row["note"] = f"mới đá {row['matches_played']}/{n}"
