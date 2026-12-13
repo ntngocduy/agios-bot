@@ -277,13 +277,17 @@ class Engine:
         return self.wait_session_state()
 
     def wait_switch_slot(self, name):
-        """Agios chỉ cho đổi acc Garena mỗi 5 phút. Đăng nhập lại cùng acc thì không bị giới hạn."""
+        """Agios chỉ cho đổi acc Garena mỗi 5 phút, tính từ LÚC ĐĂNG NHẬP acc trước (không phải lúc xong).
+        Acc trước chạy đủ lâu (vd. đá GLXH > 5 phút) thì không phải chờ gì. Đăng nhập lại cùng acc không bị giới hạn."""
         st = store.load_switch_state(self.bot_index)
         if st.get("last_acc") == name:
             return
         left = st.get("last_switch", 0) + self.cfg["garena_switch_seconds"] - time.time()
         if left > 0:
-            self.sleep_log(left, "Agios chỉ cho đổi acc Garena mỗi 5 phút")
+            at = datetime.fromtimestamp(st.get("last_switch", 0)).strftime("%H:%M:%S")
+            self.sleep_log(left, f"Acc trước ({st.get('last_acc', '?')}) đăng nhập lúc {at}, agios chỉ cho đổi acc sau 5 phút kể từ lúc đó")
+        else:
+            self.log("   đã quá 5 phút kể từ lần đăng nhập trước -> đổi acc ngay")
 
     def login_outcome(self, form, timeout=40):
         end = time.time() + timeout
@@ -315,6 +319,7 @@ class Engine:
             inputs.nth(0).fill(name)
             inputs.nth(1).fill(acc["pass"])
             inputs.nth(2).fill(acc["c2"])
+            stamp = time.time()  # agios tính 5 phút từ lúc bấm đăng nhập
             form.locator("button.login-submit").click()
             res = self.login_outcome(form)
             if res == "ok":
@@ -330,7 +335,7 @@ class Engine:
         end = time.time() + 25
         while time.time() < end:
             if self.session_state() == "in":
-                store.save_switch_state({"last_switch": time.time(), "last_acc": name}, self.bot_index)
+                store.save_switch_state({"last_switch": stamp, "last_acc": name}, self.bot_index)
                 return
             self.sleep(0.5)
         raise StepError("đăng nhập xong nhưng không thấy phiên Garena")
