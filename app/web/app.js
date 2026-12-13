@@ -260,8 +260,8 @@ $("#csvLink").addEventListener("click", async (e) => {
 
 // ---------------------------------------------------------------- cài đặt
 const TEXT_KEYS = ["agios_user", "update_repo", "discord_user_id", "event_url"];
-const NUM_KEYS = ["matches_min", "matches_max", "minutes_per_match", "garena_switch_seconds"];
-const BOOL_KEYS = ["headless", "auto_check_updates", "discord_enabled"];
+const NUM_KEYS = ["matches_min", "matches_max", "minutes_per_match", "garena_switch_seconds", "check_workers"];
+const BOOL_KEYS = ["headless", "auto_check_updates", "discord_enabled", "event_share"];
 const SECRET_KEYS = ["agios_pass", "github_token", "discord_webhook"];
 
 async function loadSettings() {
@@ -374,10 +374,13 @@ async function loadTrack() {
   const [accs, st] = await Promise.all([api("/api/accounts"), api("/api/state")]);
   if (!Array.isArray(accs)) return;
   const today = (st && st.today) || {};
+  const chk = (st && st.check) || {};
+  renderCheck(chk);
   let done = 0, fc = 0, mc = 0, bp = 0, svip = 0;
   const rows = accs.map((a) => {
     const p = a.profile || {};
     const t = today[a.user];
+    const ck = chk.live && chk.live[a.user];
     if (t && t.status === "xong") done++;
     fc += p.fc || 0; mc += p.mc || 0; bp += p.bp || 0; if (p.svip) svip++;
     return h("tr", {},
@@ -389,11 +392,12 @@ async function loadTrack() {
       h("td", { class: "num", title: p.fc_text || "" }, fmtInt(p.fc)),
       h("td", { class: "num" }, fmtInt(p.mc)),
       h("td", { class: "num" }, fmtInt(p.event_points)),
+      h("td", { class: "num" }, fmtInt(p.free_turns)),
       h("td", { class: "num" }, fmtInt(p.phieu)),
-      h("td", {}, chip(t ? t.status : "")),
+      h("td", {}, chip(ck && ck.status !== "chưa kiểm tra" ? "🔎 " + ck.status : (t ? t.status : ""))),
       h("td", { class: "small" }, p.updated || ""),
-      h("td", {}, h("button", { class: "btn ghost sm", title: "Chỉ cập nhật FC/MC của acc này (nhanh)", onclick: () => runRefresh("fc", [a.user]) }, "FC/MC"),
-        " ", h("button", { class: "btn ghost sm", title: "Cập nhật đủ: LV, BP, SVIP, phiếu, FC, MC (đăng nhập agios)", onclick: () => runRefresh("info", [a.user]) }, "Đủ")));
+      h("td", {}, h("button", { class: "btn ghost sm", title: "Kiểm tra FC/MC của acc này (chạy riêng, không cần đợi đợt nuôi)", onclick: () => runCheck([a.user]) }, "FC/MC"),
+        " ", h("button", { class: "btn ghost sm", title: "Cập nhật đủ: LV, BP, SVIP, phiếu, FC, MC (đăng nhập qua agios, chỉ khi không đang nuôi acc)", onclick: () => runRefresh("info", [a.user]) }, "Đủ")));
   });
   $("#trkTbl tbody").replaceChildren(...rows);
   $("#stDone").textContent = done;
@@ -414,5 +418,37 @@ async function runRefresh(mode, users) {
   showTab("run");
   poll();
 }
-$("#refFcAll").addEventListener("click", () => runRefresh("fc", null));
 $("#refInfoAll").addEventListener("click", () => runRefresh("info", null));
+
+function renderCheck(c) {
+  $("#chkAll").classList.toggle("hidden", !!c.running);
+  $("#chkStop").classList.toggle("hidden", !c.running);
+  $("#chkInfo").textContent = c.running ? `Đang kiểm tra ${c.done || 0}/${c.total || 0} acc...` : "";
+}
+async function runCheck(users) {
+  const r = await api("/api/check", { users: users || null });
+  if (!r.ok) return toast(r.error || "Không chạy được.", true);
+  toast(`Đang kiểm tra ${r.total} acc (${r.workers} luồng song song).`);
+  loadTrack();
+}
+$("#chkAll").addEventListener("click", () => runCheck(null));
+$("#chkStop").addEventListener("click", async () => {
+  const r = await api("/api/check/stop", {});
+  toast(r.ok ? "Đang dừng kiểm tra..." : (r.error || "Lỗi"), !r.ok);
+});
+setInterval(() => { if ($("#tab-track").classList.contains("active") && lastState && lastState.check && lastState.check.running) loadTrack(); }, 3000);
+
+let chkLogNext = 0;
+async function pollChkLog() {
+  const r = await api("/api/check/log?since=" + chkLogNext);
+  if (r && r.lines) {
+    chkLogNext = r.next;
+    if (r.lines.length) {
+      const el = $("#chkLog");
+      const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+      el.append(document.createTextNode(r.lines.join("\n") + "\n"));
+      if (stick) el.scrollTop = el.scrollHeight;
+    }
+  }
+}
+setInterval(() => { if ($("#tab-track").classList.contains("active")) pollChkLog(); }, 1500);

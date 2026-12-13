@@ -513,6 +513,31 @@ class Engine:
     _BAL_FC = re.compile(r"\bFC:\s*(\d[\d.,]*)")
     _BAL_MC = re.compile(r"\bMC:\s*(\d[\d.,]*)")
     _BAL_PT = re.compile(r"Tổng điểm:\s*(\d[\d.,]*)", re.I)
+    _FREE = re.compile(r"LƯỢT\s+CHƠI\s+MIỄN\s+PHÍ:\s*(\d+)", re.I)
+
+    # CHẶN CỨNG nút chơi: mọi lần bấm vào phần tử (hoặc cha gần nó có nhãn ngắn) chứa chữ chơi/play/quay/lắc/spin bị hủy
+    # ngay ở trình duyệt (capture phase), kể cả khi code app bấm nhầm.
+    _GUARD_FN = r"""
+        const BAD = /chơi|choi|\bplay\b|quay|lắc|\bspin\b/i;
+        function fcbotBad(el) {
+            let n = el;
+            for (let i = 0; i < 5 && n && n.nodeType === 1; i++, n = n.parentElement) {
+                const t = (n.innerText || '').trim();
+                const a = (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('alt') || '') + ' ' + (n.getAttribute('title') || '');
+                if ((t.length <= 40 && BAD.test(t)) || BAD.test(a)) return true;
+            }
+            return false;
+        }
+    """
+    _GUARD_INIT = "(() => {" + _GUARD_FN + r"""
+        for (const ev of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'dblclick']) {
+            document.addEventListener(ev, (e) => {
+                if (fcbotBad(e.target)) { e.stopImmediatePropagation(); e.preventDefault(); console.warn('[agios-bot] đã chặn bấm nút chơi'); }
+            }, true);
+        }
+    })();"""
+    _GUARD_AT = "([x, y]) => {" + _GUARD_FN + " const el = document.elementFromPoint(x, y); return el ? fcbotBad(el) : false; }"
+
     _ICON_JS = r"""(kind) => {
         const rx = new RegExp('^\\s*' + kind + ':');
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -549,16 +574,20 @@ class Engine:
             base = store.DEBUG_DIR / f"{self.debug_tag}{tag}_{datetime.now():%H%M%S}"
             page.screenshot(path=str(base) + ".png", full_page=True)
             base.with_suffix(".html").write_text(page.content(), encoding="utf-8")
-            base.with_suffix(".txt").write_text(page.inner_text("body"), encoding="utf-8")
+            base.with_suffix(".txt").write_text(self._ev_text(page), encoding="utf-8")
             self.log(f"   đã lưu trang vào debug\\{base.name}.*")
         except Exception:
             pass
 
     def _ev_text(self, page):
-        try:
-            return page.inner_text("body")
-        except Exception:
-            return ""
+        """Chữ của trang và mọi iframe (trang sự kiện có thể nằm trong iframe)."""
+        parts = []
+        for fr in page.frames:
+            try:
+                parts.append(fr.inner_text("body"))
+            except Exception:
+                pass
+        return "\n".join(parts)
 
     def _ev_wait_balance(self, page, seconds):
         end = time.time() + seconds
@@ -568,12 +597,44 @@ class Engine:
             self.sleep(1)
         return False
 
+    def _ev_icon_pos(self, page, kind):
+        for fr in page.frames:
+            try:
+                pos = fr.evaluate(self._ICON_JS, kind)
+            except Exception:
+                continue
+            if pos:
+                if fr != page.main_frame:
+                    try:
+                        bb = fr.frame_element().bounding_box()
+                        pos = [pos[0] + bb["x"], pos[1] + bb["y"]]
+                    except Exception:
+                        continue
+                return pos
+        return None
+
+    def _ev_click(self, page, x, y, what):
+        """Bấm một điểm, sau khi kiểm tra điểm đó không phải nút chơi."""
+        try:
+            if page.evaluate(self._GUARD_AT, [x, y]):
+                self.log(f"   (bỏ qua: vị trí '{what}' trùng nút chơi, không bấm)")
+                return False
+        except Exception:
+            pass
+        page.mouse.click(x, y)
+        return True
+
     def _ev_login(self, ctx, page, acc, url):
         """Đăng nhập Garena trên trang sự kiện. KHÔNG tự vượt captcha/OTP: gặp thì báo lỗi."""
-        trig = page.get_by_text(re.compile(r"^\s*(đăng nhập|login)\s*$", re.I))
-        for i in range(trig.count()):
-            if trig.nth(i).is_visible():
-                trig.nth(i).click()
+        clicked = False
+        for fr in page.frames:
+            trig = fr.get_by_text(re.compile(r"^\s*(đăng nhập|login)\s*$", re.I))
+            for i in range(trig.count()):
+                if trig.nth(i).is_visible():
+                    trig.nth(i).click()
+                    clicked = True
+                    break
+            if clicked:
                 break
         frame = pwd = None
         end = time.time() + 30
@@ -618,8 +679,54 @@ class Engine:
             self.sleep(2)
         raise StepError("đăng nhập Garena xong nhưng không thấy ô FC/MC trên trang sự kiện")
 
+    def _ev_parse(self, text):
+        mfc, mmc, mpt, mfr = self._BAL_FC.search(text), self._BAL_MC.search(text), self._BAL_PT.search(text), self._FREE.search(text)
+        out = {}
+        if mfc:
+            out.update(fc=store.parse_amount(mfc.group(1)), fc_text=mfc.group(1), fc_src="event")
+        if mmc:
+            out.update(mc=store.parse_amount(mmc.group(1)), mc_text=mmc.group(1))
+        if mpt:
+            out["event_points"] = store.parse_amount(mpt.group(1))
+        if mfr:
+            out["free_turns"] = int(mfr.group(1))
+        return out
+
+    def _ev_share(self, ctx, page):
+        """Bấm SHARE MISSION (chỉ bấm vào nút, không chia sẻ thật) để nhận lượt chơi miễn phí. Đóng cửa sổ chia sẻ nếu bật ra."""
+        for fr in page.frames:
+            try:
+                loc = fr.get_by_text(re.compile(r"share\s*mission", re.I))
+                for i in range(loc.count()):
+                    if not loc.nth(i).is_visible():
+                        continue
+                    bb = loc.nth(i).bounding_box()
+                    if not bb:
+                        continue
+                    x, y = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
+                    if fr != page.main_frame:
+                        fb = fr.frame_element().bounding_box()
+                        x, y = x + fb["x"], y + fb["y"]
+                    if not self._ev_click(page, x, y, "SHARE MISSION"):
+                        return False
+                    self.sleep(3)
+                    for pg in list(ctx.pages):
+                        if pg is not page:
+                            try:
+                                pg.close()
+                            except Exception:
+                                pass
+                    self.log("   đã bấm SHARE MISSION (không chia sẻ thật)")
+                    return True
+            except Stopped:
+                raise
+            except Exception:
+                continue
+        return False
+
     def read_event_balance(self, acc):
-        """Đọc FC, MC, Tổng điểm trên trang sự kiện (ô trong khung đỏ). Mỗi acc dùng một phiên trình duyệt sạch."""
+        """Đọc FC, MC, Tổng điểm, lượt chơi miễn phí ở trang sự kiện, và bấm SHARE MISSION lấy lượt miễn phí.
+        TUYỆT ĐỐI không bấm nút chơi. Mỗi acc dùng một phiên trình duyệt sạch (đăng nhập, đọc, rồi đóng = đăng xuất)."""
         url = (self.cfg.get("event_url") or "").strip()
         if not url:
             return {}
@@ -637,6 +744,7 @@ class Engine:
             if self.evb is None:
                 raise StepError("không mở được trình duyệt để đọc trang sự kiện")
         ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})
+        ctx.add_init_script(self._GUARD_INIT)
         page = ctx.new_page()
         page.set_default_timeout(20000)
         try:
@@ -645,21 +753,36 @@ class Engine:
             if not self._ev_wait_balance(page, 6):
                 self._ev_login(ctx, page, acc, url)
             self.sleep(1)
+            before = self._ev_parse(self._ev_text(page))      # số đọc được trước khi bấm làm mới
             for kind in ("FC", "MC"):
-                pos = page.evaluate(self._ICON_JS, kind)
+                pos = self._ev_icon_pos(page, kind)
                 if pos:
-                    page.mouse.click(pos[0], pos[1])
-                    self.sleep(3)
-            t = self._ev_text(page)
-            mfc, mmc, mpt = self._BAL_FC.search(t), self._BAL_MC.search(t), self._BAL_PT.search(t)
-            if not mfc:
-                self._dump_page(page, f"su_kien_{acc['user']}")
-                raise StepError("không đọc được FC trên trang sự kiện")
-            out = {"fc": store.parse_amount(mfc.group(1)), "fc_text": mfc.group(1), "fc_src": "event"}
-            if mmc:
-                out["mc"], out["mc_text"] = store.parse_amount(mmc.group(1)), mmc.group(1)
-            if mpt:
-                out["event_points"] = store.parse_amount(mpt.group(1))
+                    self._ev_click(page, pos[0], pos[1], f"làm mới {kind}")
+                    self.sleep(2)
+                    if page.url.rstrip("/") != url.rstrip("/") and not self._BAL_FC.search(self._ev_text(page)):
+                        page.goto(url, wait_until="domcontentloaded")  # lỡ bị chuyển trang thì quay lại
+                        self.sleep(3)
+            end, after = time.time() + 20, {}
+            while time.time() < end:                           # chờ số cập nhật xong (đang tải thì chưa có số)
+                after = self._ev_parse(self._ev_text(page))
+                if "fc" in after and "mc" in after:
+                    break
+                self.sleep(1)
+            out = {**before, **after}
+            if "fc" not in out:
+                seen = re.sub(r"\s+", " ", self._ev_text(page)).strip()
+                loc = ("có mục 'FC' nhưng không kèm số" if re.search(r"\bFC\b", seen) else "không thấy chữ 'FC:'")
+                raise StepError(f"không đọc được FC trên trang sự kiện ({loc}; trang đang ở {page.url[:70]}; chữ đầu trang: {seen[:70]!r})")
+            if self.cfg.get("event_share", True):
+                try:
+                    if self._ev_share(ctx, page):
+                        out["shared"] = True
+                        self.sleep(1)
+                        out.update({k: v for k, v in self._ev_parse(self._ev_text(page)).items() if k == "free_turns"})
+                except Stopped:
+                    raise
+                except Exception as e:  # noqa
+                    self.log(f"   (không bấm được SHARE MISSION: {str(e)[:80]})")
             return out
         except Exception:
             self._dump_page(page, f"su_kien_{acc['user']}")
@@ -696,7 +819,7 @@ class Engine:
             bal = self.read_event_balance(acc)
             row["_profile"] = bal
             row["status"] = "xong"
-            self.log(f"   FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}")
+            self.log(f"   FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}, lượt free={bal.get('free_turns', '?')}")
         except Stopped:
             row["status"], row["note"] = "đã dừng", "dừng khi đọc FC/MC"
             row["time"] = datetime.now().strftime("%H:%M:%S")
@@ -749,7 +872,7 @@ class Engine:
                 bal = self.read_event_balance(acc)
                 if bal:
                     row["_profile"].update(bal)
-                    self.log(f"   Số dư sự kiện: FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}")
+                    self.log(f"   Số dư sự kiện: FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}, lượt free={bal.get('free_turns', '?')}")
             except Stopped:
                 raise
             except Exception as e:  # noqa

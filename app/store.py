@@ -60,6 +60,8 @@ DEFAULT_SETTINGS = {
     "discord_webhook": "",
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
+    "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
+    "check_workers": 3,           # số acc kiểm tra FC/MC cùng lúc
     "event_url": "",              # trang sự kiện có ô FC/MC (đọc số dư ở cuối mỗi acc)
     "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]
 }
@@ -291,7 +293,7 @@ def save_switch_state(d: dict, idx: int = 0):
 
 
 # ------------------------------------------------------------------ hồ sơ acc (lv, tên, BP, FC, SVIP...)
-PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "fc_src", "phieu")
+PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "free_turns", "fc_src", "phieu")
 
 
 def get_profiles() -> dict:

@@ -98,9 +98,11 @@
     <section id="tab-track" class="tab">
       <h1>Theo dõi acc</h1>
       <div class="card">
-        <div class="row gap wrap" style="margin-bottom:12px">
-          <button class="btn primary" id="refFcAll" type="button" title="Nhanh: chỉ mở trang sự kiện, không đăng nhập agios, không bị chờ 5 phút">↻ Cập nhật FC / MC (tất cả acc)</button>
-          <button class="btn" id="refInfoAll" type="button" title="Đăng nhập từng acc vào agios để đọc LV, BP, SVIP, phiếu rồi đọc FC/MC. Mỗi acc cách nhau 5 phút (luật agios).">↻ Cập nhật đủ thông tin (tất cả acc)</button>
+        <div class="row gap wrap" style="margin-bottom:6px">
+          <button class="btn primary" id="chkAll" type="button" title="Đăng nhập từng acc ở trang sự kiện, đọc FC/MC rồi đóng (= đăng xuất). Chạy song song, KHÔNG cần đợi đợt nuôi acc.">🔎 Kiểm tra FC / MC tất cả acc</button>
+          <button class="btn danger hidden" id="chkStop" type="button">■ Dừng kiểm tra</button>
+          <button class="btn" id="refInfoAll" type="button" title="Đăng nhập từng acc vào bot agios để đọc LV, BP, SVIP, phiếu rồi đọc FC/MC. Chỉ làm được khi không đang nuôi acc; mỗi acc cách nhau 5 phút (luật agios).">↻ Cập nhật đủ thông tin (qua agios)</button>
+          <span class="small" id="chkInfo"></span>
         </div>
         <div class="stats">
           <div class="stat"><small>Đã xong hôm nay</small><b id="stDone">0</b></div>
@@ -110,10 +112,12 @@
           <div class="stat"><small>Tổng BP</small><b id="stBp">0</b></div>
           <div class="stat"><small>Acc SVIP</small><b id="stSvip">0</b></div>
         </div>
-        <p class="hint">Bảng này do app tự điền: cuối mỗi chu kỳ của một acc, app đọc tên in-game, LV, SVIP, BP, phiếu (thanh trên cùng của bot) rồi mở trang sự kiện (link ở Cài đặt) để đọc FC, MC, tổng điểm. Không cần nhập tay. Muốn cập nhật ngay không cần chạy chu kỳ: bấm nút ở trên (tất cả acc) hoặc nút ↻ ở cuối từng dòng. <b>FC/MC</b> chạy nhanh vì chỉ cần trang sự kiện; <b>Đủ</b> phải đăng nhập agios nên mỗi acc cách nhau 5 phút.</p>
+        <p class="hint">Bảng này do app tự điền: cuối mỗi chu kỳ của một acc, app đọc tên in-game, LV, SVIP, BP, phiếu (thanh trên cùng của bot) rồi mở trang sự kiện (link ở Cài đặt) để đọc FC, MC, tổng điểm. <b>Kiểm tra FC/MC</b> chạy riêng và song song, dùng được ngay cả khi đang nuôi acc (acc đang được nuôi sẽ được bỏ qua). Khi kiểm tra, app còn bấm SHARE MISSION để nhận lượt chơi miễn phí và <b>tuyệt đối không bấm nút chơi</b>.</p>
+        <details id="chkLogBox" open><summary class="small" style="cursor:pointer;margin:6px 0">Nhật ký kiểm tra (riêng, không lẫn với nhật ký nuôi acc)</summary>
+          <pre id="chkLog" class="log" style="max-height:150px;min-height:60px"></pre></details>
         <div class="tbl-wrap">
           <table id="trkTbl">
-            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
+            <thead><tr><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Lượt free</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -170,6 +174,8 @@
         <h2>Đọc FC / MC (trang sự kiện)</h2>
         <div class="row gap wrap">
           <div class="field" style="flex:1;min-width:320px"><label>Link trang sự kiện có ô FC / MC</label><input id="s_event_url" autocomplete="off" placeholder="https://..."></div>
+          <div class="field sm"><label>Kiểm tra cùng lúc</label><input id="s_check_workers" type="number" min="1" max="6"></div>
+          <div class="field"><label class="check"><input type="checkbox" id="s_event_share"> Bấm SHARE MISSION lấy lượt miễn phí</label></div>
         </div>
         <p class="hint">Cuối mỗi acc, app mở link này trong một cửa sổ trình duyệt riêng, đăng nhập Garena bằng chính acc đó, bấm làm mới FC/MC rồi đọc số. Để trống = không đọc. Nếu Garena đòi captcha/OTP thì app dừng bước này và báo lỗi, không tự vượt.</p>
       </div>

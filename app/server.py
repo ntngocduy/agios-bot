@@ -174,6 +174,139 @@ class RunManager:
                 self.current = ""
 
 
+class CheckManager:
+    """Kiểm tra FC/MC (trang sự kiện) cho nhiều acc, chạy RIÊNG và SONG SONG với đợt nuôi acc.
+    Mỗi acc: đăng nhập Garena ở trình duyệt riêng -> đọc số -> đóng (= đăng xuất). Không đụng tới bot agios."""
+
+    def __init__(self, run_mgr):
+        self.run = run_mgr
+        self.lock = threading.RLock()
+        self.running = False
+        self.stop_flag = False
+        self.queue = []
+        self.total = self.done = 0
+        self.live = {}
+        self.t0 = 0.0
+        self.lines = []   # nhật ký RIÊNG của phần kiểm tra
+        self.base = 0
+
+    def log(self, msg):
+        with self.lock:
+            self.lines.append(f"[{datetime.now():%H:%M:%S}] {msg}")
+            if len(self.lines) > 2000:
+                cut = len(self.lines) - 1500
+                del self.lines[:cut]
+                self.base += cut
+
+    def get_log(self, since):
+        with self.lock:
+            return {"lines": self.lines[max(0, since - self.base):], "next": self.base + len(self.lines)}
+
+    def start(self, users):
+        with self.lock:
+            if self.running:
+                return {"ok": False, "error": "Đang kiểm tra rồi."}
+            cfg = store.get_settings()
+            if not (cfg.get("event_url") or "").strip():
+                return {"ok": False, "error": "Chưa nhập link trang sự kiện (Cài đặt > Đọc FC / MC)."}
+            accounts = [a for a in store.list_accounts(reveal=True) if a["enabled"] and a.get("pass")]
+            if users:
+                chosen = set(users)
+                accounts = [a for a in accounts if a["user"] in chosen]
+            if not accounts:
+                return {"ok": False, "error": "Không có acc nào để kiểm tra."}
+            workers = max(1, min(int(cfg.get("check_workers") or 3), 6, len(accounts)))
+            self.queue = list(accounts)
+            self.stop_flag = False
+            self.running = True
+            self.total, self.done, self.t0 = len(accounts), 0, time.time()
+            self.live = {a["user"]: {"status": "chờ", "note": ""} for a in accounts}
+            threading.Thread(target=self._work, args=(cfg, workers), daemon=True).start()
+        return {"ok": True, "total": len(accounts), "workers": workers}
+
+    def stop(self):
+        with self.lock:
+            if not self.running:
+                return {"ok": False, "error": "Không có gì đang kiểm tra."}
+            self.stop_flag = True
+        return {"ok": True}
+
+    def _busy_in_run(self, user):
+        r = self.run
+        with r.lock:
+            return r.running and (user in r.active or any(a["user"] == user for a in r.queue))
+
+    def _next(self):
+        with self.lock:
+            if self.stop_flag or not self.queue:
+                return None
+            return self.queue.pop(0)
+
+    def _worker(self, idx, cfg):
+        engine = eng.Engine(cfg, lambda m: self.log(f"[{idx + 1}] {m}"), lambda: self.stop_flag, 0)
+        engine.debug_tag = f"chk{idx + 1}_"
+        try:
+            engine.start(light=True)
+            while True:
+                acc = self._next()
+                if acc is None:
+                    return
+                u = acc["user"]
+                if self._busy_in_run(u):  # acc đang/sắp được nuôi: để đợt nuôi tự cập nhật, tránh đăng nhập chồng
+                    with self.lock:
+                        self.live[u] = {"status": "bỏ qua", "note": "đang trong đợt nuôi, sẽ tự cập nhật cuối chu kỳ"}
+                        self.done += 1
+                    self.log(f"bỏ qua {u}: đang trong đợt nuôi")
+                    continue
+                with self.lock:
+                    self.live[u] = {"status": "đang kiểm tra", "note": ""}
+                try:
+                    row = engine.run_fc_only(acc)
+                except eng._StoppedWithRow as sw:
+                    row = sw.row
+                prof = row.pop("_profile", None)
+                if prof:
+                    store.update_profile(u, prof)
+                store.append_result(row)
+                with self.lock:
+                    self.live[u] = {"status": row["status"], "note": row["note"]}
+                    self.done += 1
+        except eng.Stopped:
+            pass
+        except Exception as e:  # noqa
+            self.log(f"LỖI: {e}")
+        finally:
+            engine.close()
+
+    def _work(self, cfg, workers):
+        self.log(f"Bắt đầu kiểm tra {self.total} acc ({workers} luồng song song)")
+        try:
+            ths = [threading.Thread(target=self._worker, args=(i, cfg), daemon=True) for i in range(workers)]
+            for i, t in enumerate(ths):
+                t.start()
+                time.sleep(2)
+            for t in ths:
+                t.join()
+        finally:
+            with self.lock:
+                for v in self.live.values():
+                    if v["status"] in ("chờ", "đang kiểm tra"):
+                        v["status"] = "chưa kiểm tra"
+                ok = sum(1 for v in self.live.values() if v["status"] == "xong")
+                bad = [(u, v) for u, v in self.live.items() if v["status"] not in ("xong", "chưa kiểm tra", "bỏ qua")]
+            self.log(f"Xong: {ok}/{self.total} acc đọc được, {len(bad)} lỗi" + (" (đã dừng)" if self.stop_flag else ""))
+            for u, v in bad:
+                self.log(f"  ✗ {u}: {v['status']} — {v['note']}")
+            try:
+                mapped = {u: {"status": ("chưa chạy" if v["status"] in ("chưa kiểm tra", "bỏ qua") else v["status"]), "note": v["note"]}
+                          for u, v in self.live.items()}
+                notify.run_summary(mapped, "kiểm tra FC/MC", time.time() - self.t0, cfg)
+            except Exception as e:  # noqa
+                self.log(f"(Discord) lỗi: {e}")
+            with self.lock:
+                self.running = False
+
+
 class Ctx:
     """Thông tin chia sẻ giữa main.py và máy chủ."""
     token = ""
@@ -186,6 +319,7 @@ class Ctx:
 
 
 MANAGER = RunManager()
+CHECKER = CheckManager(MANAGER)
 
 
 def _light(info):
@@ -284,11 +418,14 @@ class Handler(BaseHTTPRequestHandler):
                 "today": {k: {"status": v["status"], "note": v["note"], "time": v["time"]}
                           for k, v in store.today_status().items()},
                 "update": upd,
+                "check": {"running": CHECKER.running, "total": CHECKER.total, "done": CHECKER.done, "live": CHECKER.live},
             })
         if p == "/api/accounts":
             return self._json(store.list_accounts())
         if p == "/api/settings":
             return self._json(store.public_settings())
+        if p == "/api/check/log":
+            return self._json(CHECKER.get_log(int((q.get("since") or ["0"])[0])))
         if p == "/api/log":
             return self._json(MANAGER.get_log(int((q.get("since") or ["0"])[0])))
         if p == "/api/results":
@@ -328,6 +465,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/check":
+            return self._json(CHECKER.start(b.get("users")))
+        if p == "/api/check/stop":
+            return self._json(CHECKER.stop())
         if p == "/api/accounts/matches":
             try:
                 return self._json({"ok": True, "matches": store.set_matches(str(b.get("user", "")), b.get("matches"))})

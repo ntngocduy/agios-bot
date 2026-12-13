@@ -119,6 +119,8 @@ def profile_fields(prof: dict):
         f.append({"name": "MC", "value": _fmt_int(prof["mc"]), "inline": True})
     if prof.get("event_points") is not None:
         f.append({"name": "Điểm SK", "value": _fmt_int(prof["event_points"]), "inline": True})
+    if prof.get("free_turns") is not None:
+        f.append({"name": "Lượt free", "value": str(prof["free_turns"]), "inline": True})
     if prof.get("phieu") is not None:
         f.append({"name": "Phiếu", "value": _fmt_int(prof["phieu"]), "inline": True})
     return f
