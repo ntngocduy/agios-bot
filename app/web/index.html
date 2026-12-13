@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agios Bot Manager</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="side">
+    <div class="brand"><span class="logo">A</span><div><b>Agios Bot</b><small>Quản lý nhiều acc</small></div></div>
+    <nav id="nav">
+      <button data-tab="run" class="active"><i>▶</i> Chạy</button>
+      <button data-tab="accounts"><i>👥</i> Tài khoản <span class="badge" id="accCount">0</span></button>
+      <button data-tab="results"><i>📋</i> Kết quả</button>
+      <button data-tab="settings"><i>⚙</i> Cài đặt</button>
+    </nav>
+    <div class="side-foot">
+      <div id="updateBanner" class="update hidden"></div>
+      <small id="verText">Phiên bản …</small>
+    </div>
+  </aside>
+
+  <main>
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- CHẠY -->
+    <section id="tab-run" class="tab active">
+      <h1>Chạy acc</h1>
+      <div class="card">
+        <div class="row wrap gap">
+          <div class="field">
+            <label>Chế độ</label>
+            <div class="seg" id="modeSeg">
+              <button data-mode="full" class="active">Đầy đủ: GLXH + quà</button>
+              <button data-mode="gifts">Chỉ nhận quà</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Nhóm acc</label>
+            <select id="groupSel"><option value="">Tất cả acc đang bật</option></select>
+          </div>
+          <div class="field" id="matchesField">
+            <label>Số trận mỗi acc</label>
+            <input id="matchesInp" type="number" min="1" max="30" placeholder="ngẫu nhiên 5–8">
+          </div>
+          <div class="field grow right">
+            <button id="startBtn" class="btn primary big">▶ Bắt đầu</button>
+            <button id="stopBtn" class="btn danger big hidden">■ Dừng</button>
+          </div>
+        </div>
+        <p class="hint" id="runHint"></p>
+        <div class="progress"><div id="bar"></div></div>
+        <div class="row between small"><span id="progText">Chưa chạy</span><span id="curText"></span></div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Tình trạng hôm nay</h2>
+          <div class="tbl-wrap"><table id="liveTbl"><thead><tr><th>Acc</th><th>Nhóm</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="row between"><h2>Nhật ký</h2><button class="btn ghost sm" id="clearLog">Xóa màn hình</button></div>
+          <pre id="log" class="log"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TÀI KHOẢN -->
+    <section id="tab-accounts" class="tab">
+      <h1>Tài khoản Garena</h1>
+      <div class="card">
+        <div class="row gap wrap">
+          <button class="btn" id="addRow">+ Thêm acc</button>
+          <button class="btn" id="importBtn">Nhập hàng loạt</button>
+          <span class="grow"></span>
+          <button class="btn primary" id="saveAcc">Lưu thay đổi</button>
+        </div>
+        <p class="hint">Mật khẩu được mã hóa bằng tài khoản Windows của bạn và chỉ lưu trên máy này. Để trống ô mật khẩu = giữ nguyên mật khẩu đã lưu.</p>
+        <div class="tbl-wrap">
+          <table id="accTbl">
+            <thead><tr><th>Acc</th><th>Mật khẩu Garena</th><th>Mật khẩu C2</th><th>Nhóm</th><th>Bật</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <dialog id="importDlg">
+        <h2>Nhập hàng loạt</h2>
+        <p class="hint">Mỗi dòng một acc, dạng <code>acc|mật khẩu|C2</code> (cũng nhận dấu phẩy hoặc tab, dán thẳng từ Excel được).</p>
+        <textarea id="importText" rows="10" placeholder="acc01|matkhau|1234"></textarea>
+        <div class="row gap right"><button class="btn ghost" id="importCancel">Hủy</button><button class="btn primary" id="importOk">Nhập</button></div>
+      </dialog>
+    </section>
+
+    <!-- KẾT QUẢ -->
+    <section id="tab-results" class="tab">
+      <h1>Kết quả</h1>
+      <div class="card">
+        <div class="row gap wrap">
+          <label class="check"><input type="checkbox" id="onlyBad"> Chỉ hiện acc có lỗi</label>
+          <span class="grow"></span>
+          <button class="btn" id="refreshRes">Làm mới</button>
+          <a class="btn" id="csvLink" href="#">Tải file CSV</a>
+        </div>
+        <div class="tbl-wrap">
+          <table id="resTbl">
+            <thead><tr><th>Ngày</th><th>Giờ</th><th>Acc</th><th>Chế độ</th><th>Trận</th><th>Sự kiện</th><th>Kết quả</th><th>Ghi chú</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- CÀI ĐẶT -->
+    <section id="tab-settings" class="tab">
+      <h1>Cài đặt</h1>
+      <div class="card">
+        <h2>Tài khoản bot agios.top</h2>
+        <div class="row gap wrap">
+          <div class="field"><label>Tên đăng nhập bot</label><input id="s_agios_user" autocomplete="off"></div>
+          <div class="field"><label>Mật khẩu bot</label><input id="s_agios_pass" type="password" autocomplete="new-password" placeholder=""></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Chạy</h2>
+        <div class="row gap wrap">
+          <div class="field sm"><label>Số trận tối thiểu</label><input id="s_matches_min" type="number" min="1"></div>
+          <div class="field sm"><label>Số trận tối đa</label><input id="s_matches_max" type="number" min="1"></div>
+          <div class="field sm"><label>Phút tối đa mỗi trận</label><input id="s_minutes_per_match" type="number" min="5"></div>
+          <div class="field sm"><label>Chờ giữa 2 lần đổi acc (giây)</label><input id="s_garena_switch_seconds" type="number" min="0"></div>
+          <div class="field"><label>Trình duyệt</label>
+            <select id="s_browser"><option value="msedge">Microsoft Edge</option><option value="chrome">Google Chrome</option><option value="chromium">Chromium (nhà phát triển)</option></select></div>
+          <div class="field"><label class="check"><input type="checkbox" id="s_headless"> Chạy ẩn trình duyệt</label></div>
+        </div>
+        <p class="hint">Agios chỉ cho đổi acc Garena mỗi 5 phút, nên app tự chờ giữa các acc (305 giây). Chế độ "Chỉ nhận quà" vì thế mất khoảng 5 phút mỗi acc.</p>
+      </div>
+      <div class="card">
+        <h2>Cập nhật</h2>
+        <div class="row gap wrap">
+          <div class="field"><label>Kho GitHub (chu-so-huu/ten-kho)</label><input id="s_update_repo" placeholder="vi-du/agios-bot" autocomplete="off"></div>
+          <div class="field"><label>GitHub token (chỉ cần nếu kho riêng tư)</label><input id="s_github_token" type="password" autocomplete="new-password"></div>
+          <div class="field"><label class="check"><input type="checkbox" id="s_auto_check_updates"> Tự kiểm tra khi mở app</label></div>
+        </div>
+        <div class="row gap wrap" style="margin-top:12px">
+          <button class="btn" id="checkUpd">Kiểm tra cập nhật</button>
+          <button class="btn primary hidden" id="applyUpd">Cập nhật ngay</button>
+          <span id="updMsg" class="small"></span>
+        </div>
+      </div>
+      <div class="row gap">
+        <button class="btn primary" id="saveSet">Lưu cài đặt</button>
+        <button class="btn ghost" id="openData">Mở thư mục dữ liệu</button>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
