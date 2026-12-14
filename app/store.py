@@ -64,6 +64,15 @@ DEFAULT_SETTINGS = {
     "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
     "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
     "jp_interval": 1,
+    "jp_hunt_acc": "",           # acc dùng để săn JP (bắt buộc)
+    "jp_hunt_btn": r"CHƠI.*FC|QUAY.*FC|miễn phí",   # mẫu chữ của nút quay (có ghi giá FC)
+    "jp_hunt_start": 12000,      # chỉ quay khi quỹ >= số này
+    "jp_hunt_budget": 1000,      # tối đa FC được dùng trong 1 phiên săn
+    "jp_hunt_reserve": 0,        # luôn giữ lại tối thiểu bấy nhiêu FC
+    "jp_hunt_delay": 2,          # giây nghỉ giữa các lượt
+    "jp_hunt_max_spins": 50,
+    "jp_hunt_free": True,        # dùng lượt miễn phí khi quỹ vào vùng
+    "jp_hunt_live": False,       # False = thử nghiệm, không bấm
     "check_workers": 3,           # số acc kiểm tra FC/MC cùng lúc
     "event_url": "",              # trang sự kiện có ô FC/MC (đọc số dư ở cuối mỗi acc)
     "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]

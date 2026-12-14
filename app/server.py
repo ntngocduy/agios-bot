@@ -425,6 +425,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(store.list_accounts())
         if p == "/api/settings":
             return self._json(store.public_settings())
+        if p == "/api/hunt/state":
+            import hunter
+            return self._json(hunter.HUNT.get())
         if p == "/api/jp/state":
             return self._json(jp.JP.state(full=(q.get("full") or ["1"])[0] != "0"))
         if p in ("/api/jp/wins.csv", "/api/jp/history.csv"):
@@ -478,6 +481,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/hunt/start":
+            import hunter
+            return self._json(hunter.HUNT.start())
+        if p == "/api/hunt/stop":
+            import hunter
+            return self._json(hunter.HUNT.stop())
         if p == "/api/jp/start":
             return self._json(jp.JP.resume())
         if p == "/api/jp/stop":

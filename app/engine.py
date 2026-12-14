@@ -1076,6 +1076,137 @@ class Engine:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------ SĂN JP (quay thật bằng FC) – có giới hạn cứng
+    def _fc_now(self, page):
+        m = self._BAL_FC.search(self._ev_text(page))
+        return store.parse_amount(m.group(1)) if m else None
+
+    def jp_hunt(self, acc, prm, get_pool, get_boom, report):
+        """Quay trên trang sự kiện khi quỹ JP vào vùng nổ. AN TOÀN: mặc định thử nghiệm (không bấm); chỉ quay thật khi prm['live'].
+        Giới hạn cứng: ngân sách FC, FC giữ lại, số lượt tối đa, dừng ngay khi quỹ nổ; không đọc được FC / giá nút thì không bấm.
+        get_pool() -> quỹ hiện tại; get_boom() -> số lần nổ đã thấy (tăng khi quỹ nổ); report(dict) -> trạng thái cho giao diện."""
+        url = (self.cfg.get("event_url") or "").strip()
+        if not url:
+            raise StepError("chưa nhập link trang sự kiện (Cài đặt)")
+        self._ev_launch()
+        ctx = self.evb.new_context(viewport={"width": 1500, "height": 900})   # KHÔNG gắn lớp chặn nút chơi: đây là tính năng quay
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        btn_re = prm["btn"]
+        live, budget, reserve = bool(prm["live"]), int(prm["budget"]), int(prm["reserve"])
+        delay, max_spins = max(1.0, float(prm["delay"])), int(prm["max_spins"])
+        st = {"spins": 0, "free": 0, "spent": 0, "phase": "chờ quỹ", "won": False}
+
+        def rep(**kw):
+            st.update(kw)
+            report(dict(st))
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            self.sleep(3)
+            if self._ev_state(page, 10) != "in":
+                self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena")
+                self._ev_login(ctx, page, acc, url)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+            self.sleep(3)
+            fc0 = self._fc_now(page)
+            if fc0 is None:
+                raise StepError("không đọc được số FC đang có trên trang: không dám quay (không kiểm soát được ngân sách)")
+            self.log(f"   Săn JP: FC hiện có {fc0}; ngân sách {budget}; giữ lại {reserve}; {'QUAY THẬT' if live else 'THỬ NGHIỆM (không bấm)'}")
+            rep(fc0=fc0, fc=fc0, live=live)
+            boom0 = get_boom()
+            while True:
+                pool = get_pool()
+                if get_boom() != boom0:
+                    fc = self._fc_now(page)
+                    rep(phase="quỹ đã nổ", fc=fc)
+                    self.log(f"   Quỹ đã nổ. FC trước/sau: {fc0 - st['spent']} -> {fc} (nếu tăng mạnh là bạn đã trúng).")
+                    return st
+                if pool is None:
+                    rep(phase="chưa có số quỹ (hãy bật theo dõi)")
+                    self.sleep(2)
+                    continue
+                if pool < prm["start_pool"]:
+                    rep(phase=f"chờ quỹ ≥ {prm['start_pool']} (đang {pool})", pool=pool)
+                    self.sleep(0.5)
+                    continue
+                # --- tìm nút quay
+                btn, cost, label = None, None, ""
+                cand = page.locator("button, a, div[role=button], [class*=btn], [class*=button]").filter(has_text=re.compile(btn_re, re.I))
+                for i in range(min(cand.count(), 12)):
+                    el = cand.nth(i)
+                    try:
+                        if not el.is_visible():
+                            continue
+                        t = re.sub(r"\s+", " ", el.inner_text() or "").strip()
+                        if len(t) > 60:
+                            continue
+                        isfree = bool(re.search(r"miễn\s*phí|free", t, re.I))
+                        mc = re.search(r"(\d[\d.,]*)\s*FC", t, re.I)
+                        c = 0 if isfree else (store.parse_amount(mc.group(1)) if mc else None)
+                        if isfree and not prm["use_free"]:
+                            continue
+                        if btn is None or (c is not None and (cost is None or c < cost)):
+                            btn, cost, label = el, c, t
+                            if isfree:
+                                break
+                    except Exception:
+                        continue
+                if btn is None:
+                    rep(phase="không thấy nút quay")
+                    self.log("   (không thấy nút quay khớp mẫu: đã lưu trang vào debug)")
+                    self._dump_page(page, "san_jp_khong_thay_nut")
+                    raise StepError("không tìm thấy nút quay khớp mẫu '" + btn_re + "'")
+                if cost is None:
+                    raise StepError(f"nút '{label}' không ghi giá FC: không dám bấm (đổi mẫu nút ở phần săn JP)")
+                fc = self._fc_now(page)
+                if fc is None:
+                    raise StepError("mất số FC trên trang: dừng để an toàn")
+                st["spent"] = fc0 - fc
+                if st["spins"] >= max_spins:
+                    rep(phase="đã đủ số lượt tối đa", fc=fc)
+                    return st
+                if cost > 0 and (st["spent"] + cost > budget):
+                    rep(phase="hết ngân sách", fc=fc)
+                    self.log(f"   Dừng: đã dùng {st['spent']} + lượt tới {cost} vượt ngân sách {budget}")
+                    return st
+                if cost > 0 and fc - cost < reserve:
+                    rep(phase="chạm mức FC giữ lại", fc=fc)
+                    self.log(f"   Dừng: FC còn {fc}, giữ lại tối thiểu {reserve}")
+                    return st
+                if not live:
+                    rep(phase=f"THỬ NGHIỆM: sẽ bấm '{label}' ({cost} FC), quỹ {pool}", fc=fc, pool=pool)
+                    self.log(f"   [thử nghiệm] quỹ {pool} ≥ {prm['start_pool']}: sẽ bấm nút '{label}' giá {cost} FC (chưa bấm vì chưa bật quay thật)")
+                    return st
+                el_txt = label
+                btn.click()
+                st["spins"] += 1
+                if cost == 0:
+                    st["free"] += 1
+                self.log(f"   Quay #{st['spins']}: '{el_txt}' ({cost} FC), quỹ {pool}")
+                self.sleep(delay)
+                # đóng hộp thoại kết quả / xác nhận mua nếu có
+                for _ in range(2):
+                    try:
+                        ok = page.locator("button, a, div[role=button]").filter(has_text=re.compile(r"^\s*(xác nhận|đồng ý|ok|đóng|close|tiếp tục)\s*$", re.I))
+                        shown = [ok.nth(i) for i in range(min(ok.count(), 4)) if ok.nth(i).is_visible()]
+                        if shown:
+                            shown[0].click()
+                            self.sleep(0.8)
+                    except Exception:
+                        break
+                fc2 = self._fc_now(page)
+                if fc2 is not None:
+                    st["spent"] = fc0 - fc2
+                rep(phase=f"đang quay ({st['spins']} lượt)", fc=fc2, pool=pool)
+        finally:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+
     def collect_profile(self, acc, with_fc=False):
         prof = {}
         try:

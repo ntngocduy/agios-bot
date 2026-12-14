@@ -555,3 +555,37 @@ $("#jpSave").addEventListener("click", async () => {
   toast("Đã lưu. Áp dụng khi bấm Tiếp tục / mở lại app.");
 });
 setInterval(pollJP, 1500);
+
+// ---------------------------------------------------------------- săn JP (quay thật)
+let huntInit = false;
+async function loadHunt() {
+  const s = await api("/api/settings"); if (!s || s.error) return;
+  $("#hAcc").value = s.jp_hunt_acc || ""; $("#hStart").value = s.jp_hunt_start; $("#hBudget").value = s.jp_hunt_budget;
+  $("#hReserve").value = s.jp_hunt_reserve; $("#hDelay").value = s.jp_hunt_delay; $("#hMax").value = s.jp_hunt_max_spins;
+  $("#hBtn").value = s.jp_hunt_btn || ""; $("#hFree").checked = !!s.jp_hunt_free; $("#hLive").checked = !!s.jp_hunt_live;
+}
+async function saveHunt() {
+  const live = $("#hLive").checked;
+  if (live && !confirm("Bật QUAY THẬT: app sẽ tự bấm nút quay và tiêu FC thật (tối đa " + $("#hBudget").value + " FC mỗi phiên). Kỳ vọng thường là lỗ. Chắc chắn bật?")) { $("#hLive").checked = false; return false; }
+  const r = await api("/api/settings", { jp_hunt_acc: $("#hAcc").value.trim(), jp_hunt_start: +$("#hStart").value, jp_hunt_budget: +$("#hBudget").value,
+    jp_hunt_reserve: +$("#hReserve").value, jp_hunt_delay: +$("#hDelay").value, jp_hunt_max_spins: +$("#hMax").value,
+    jp_hunt_btn: $("#hBtn").value.trim(), jp_hunt_free: $("#hFree").checked, jp_hunt_live: $("#hLive").checked });
+  return true;
+}
+$("#hSave").addEventListener("click", async () => { if (await saveHunt()) toast("Đã lưu cài đặt săn JP."); });
+$("#hStartBtn").addEventListener("click", async () => {
+  if (!(await saveHunt())) return;
+  const r = await api("/api/hunt/start", {}); toast(r.ok ? (r.live ? "Đang săn (QUAY THẬT)" : "Đang săn ở chế độ thử nghiệm") : (r.error || "Lỗi"), !r.ok);
+  pollHunt();
+});
+$("#hStopBtn").addEventListener("click", async () => { await api("/api/hunt/stop", {}); toast("Đang dừng..."); });
+async function pollHunt() {
+  if (!$("#tab-event").classList.contains("active")) return;
+  if (!huntInit) { huntInit = true; loadHunt(); }
+  const r = await api("/api/hunt/get".replace("get", "state")); if (!r || r.error) return;
+  $("#hStartBtn").classList.toggle("hidden", !!r.running); $("#hStopBtn").classList.toggle("hidden", !r.running);
+  const st = r.state || {};
+  $("#hStat").textContent = r.running ? `${st.phase || "đang chạy"} · lượt ${st.spins || 0} · đã dùng ${st.spent || 0} FC · FC còn ${st.fc != null ? st.fc : "?"}` : (st.phase ? `Kết thúc: ${st.phase} · ${st.spins || 0} lượt · dùng ${st.spent || 0} FC` : "");
+  $("#hLog").textContent = (r.log || []).join("\n") + (r.err ? "\nLỗi: " + r.err : "");
+}
+setInterval(pollHunt, 1500);

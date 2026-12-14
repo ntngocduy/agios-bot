@@ -166,6 +166,30 @@
         <pre class="log" id="jpLog" style="max-height:90px;min-height:30px;margin-top:10px"></pre>
         <p class="hint">Chỉ đọc, không bấm quay, tự chạy khi có link sự kiện ở Cài đặt và không cần đăng nhập. Mọi số liệu được lưu lại (<code>data\jp_*</code>) và xuất được ra CSV. "Người trúng" lấy từ danh sách trên trang sự kiện nếu app đọc được; chưa đọc được thì chỉ có mức nổ (suy từ quỹ tụt). Xác suất chỉ là thống kê từ các lần nổ đã ghi, <b>không phải cam kết</b>.</p>
       </div>
+      <div class="card" id="huntCard">
+        <h2>🎯 Tự săn JP (quay thật bằng FC)</h2>
+        <p class="hint" style="margin-top:0">Chờ quỹ vào vùng nổ rồi tự bấm nút quay ở trang sự kiện. <b>Mặc định chỉ thử nghiệm (không bấm)</b>: app báo sẽ bấm nút nào, giá bao nhiêu. Có ngân sách cứng, dừng khi quỹ nổ. Cần bật theo dõi quỹ ở trên. Quay là mất FC thật, kỳ vọng thường là lỗ.</p>
+        <div class="row gap wrap">
+          <div class="field"><label>Acc săn</label><input id="hAcc" autocomplete="off" placeholder="tên đăng nhập trong tab Tài khoản"></div>
+          <div class="field sm"><label>Quay khi quỹ ≥</label><input id="hStart" type="number" min="0" step="500"></div>
+          <div class="field sm"><label>Ngân sách tối đa (FC)</label><input id="hBudget" type="number" min="0"></div>
+          <div class="field sm"><label>Giữ lại (FC)</label><input id="hReserve" type="number" min="0"></div>
+          <div class="field sm"><label>Nghỉ giữa lượt (giây)</label><input id="hDelay" type="number" min="1"></div>
+          <div class="field sm"><label>Tối đa lượt</label><input id="hMax" type="number" min="1"></div>
+        </div>
+        <div class="row gap wrap" style="margin-top:6px">
+          <div class="field" style="flex:1;min-width:260px"><label>Mẫu chữ nút quay (regex, nút phải ghi giá FC)</label><input id="hBtn" autocomplete="off"></div>
+          <label class="check"><input type="checkbox" id="hFree"> Dùng lượt miễn phí trước</label>
+          <label class="check"><input type="checkbox" id="hLive"> <b>Cho phép QUAY THẬT</b></label>
+        </div>
+        <div class="row gap wrap" style="margin-top:8px">
+          <button class="btn" id="hSave" type="button">Lưu</button>
+          <button class="btn primary" id="hStartBtn" type="button">▶ Bắt đầu săn</button>
+          <button class="btn danger hidden" id="hStopBtn" type="button">■ Dừng</button>
+          <span class="small" id="hStat"></span>
+        </div>
+        <pre class="log" id="hLog" style="max-height:110px;min-height:30px;margin-top:8px"></pre>
+      </div>
     </section>
     <section id="tab-results" class="tab">
       <h1>Kết quả</h1>

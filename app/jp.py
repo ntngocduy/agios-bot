@@ -83,6 +83,7 @@ class JPManager:
         self.win_keys = set(f"{r['time']}|{r['level']}|{r['winner']}" for r in _wins())
         self.sup = None
         self.fail_at = 0.0
+        self.booms = 0
         try:   # nạp lại quỹ 1 giờ gần nhất từ file để biểu đồ có sẵn khi mở app
             cut = time.time() - 3600
             for line in HIST.read_text(encoding="utf-8").splitlines()[-30000:]:
@@ -133,6 +134,10 @@ class JPManager:
                 out["stats"]["gap_avg"] = round(sum(gaps) / len(gaps), 1)
             out["stats"]["wins_total"] = len(wins)
         return out
+
+    def get_running(self):
+        with self.lock:
+            return self.running and self.last.get('pool') is not None
 
     # ------------------------------------------------------------ điều khiển
     def start_supervisor(self):
@@ -218,6 +223,7 @@ class JPManager:
                 ev.append({"t": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "level": level, "gap_min": gap})
                 EVENTS.write_text(json.dumps(ev[-5000:], ensure_ascii=False), encoding="utf-8")
                 self.last_boom = now
+                self.booms += 1
                 self.peak = pool
                 self.log(f"NỔ ở khoảng {level:,} FC (quỹ về {pool:,})".replace(",", "."))
             else:
