@@ -589,3 +589,11 @@ async function pollHunt() {
   $("#hLog").textContent = (r.log || []).join("\n") + (r.err ? "\nLỗi: " + r.err : "");
 }
 setInterval(pollHunt, 1500);
+
+// ---------------------------------------------------------------- màn hình chào lần đầu
+(async function welcome() {
+  const s = await api("/api/settings"); if (!s || s.error || s.welcomed) return;
+  $("#welcome").classList.remove("hidden");
+  $("#welAgree").addEventListener("change", (e) => ($("#welOk").disabled = !e.target.checked));
+  $("#welOk").addEventListener("click", async () => { await api("/api/settings", { welcomed: true }); $("#welcome").classList.add("hidden"); showTab("settings"); });
+})();

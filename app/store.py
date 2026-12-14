@@ -52,7 +52,7 @@ DEFAULT_SETTINGS = {
     "browser": "msedge",          # msedge | chrome | chromium
     "headless": False,
     "default_mode": "full",       # full | gifts
-    "update_repo": "",            # dạng  chu-so-huu/ten-kho
+    "update_repo": "ntngocduy/agios-bot",            # dạng  chu-so-huu/ten-kho
     "update_api_base": "https://api.github.com",
     "github_token": "",
     "auto_check_updates": True,
@@ -61,6 +61,7 @@ DEFAULT_SETTINGS = {
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
     "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
+    "welcomed": False,           # đã xem màn hình chào lần đầu
     "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
     "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
     "jp_interval": 1,
