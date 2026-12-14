@@ -3,7 +3,16 @@
 Giao diện web chạy trên máy (127.0.0.1), cài bằng **AgiosBot-Setup.exe** 1 click, **cập nhật tự động từ GitHub Releases** (không cần gỡ bản cũ).
 Dữ liệu (acc, cài đặt, kết quả) nằm ở `%LOCALAPPDATA%\AgiosBot\data` — cập nhật/cài lại không làm mất.
 
-## 1. Lần đầu: tạo kho GitHub và build Setup.exe
+## Dành cho người dùng (tải và dùng)
+1. Vào trang **Releases** của kho `ntngocduy/agios-bot` → tải **AgiosBot-Setup.exe** (bản mới nhất) → chạy. Không cần quyền Admin, không cần cài Python.
+2. Windows có thể hiện *"Windows protected your PC"* vì bản cài chưa ký số: bấm **More info → Run anyway**.
+3. Mở **Agios Bot** (lối tắt trên Desktop / Start). Lần đầu có màn hình chào hướng dẫn điền: tài khoản bot agios.top (tab Cài đặt), link trang sự kiện (tab Cài đặt), danh sách acc Garena (tab Tài khoản).
+4. Cần Microsoft Edge hoặc Chrome (Windows có sẵn Edge).
+5. Cập nhật: tab Cài đặt → **Kiểm tra / Cập nhật**. Dữ liệu của bạn được giữ nguyên.
+
+> Đọc **DISCLAIMER.md** trước khi dùng: có rủi ro khóa acc, tính năng săn JP tiêu FC thật, và app tự cập nhật từ kho GitHub của tác giả. Dùng cho acc của chính bạn, miễn phí, không bán lại.
+
+## 1. (Dành cho tác giả) Tạo kho GitHub và build Setup.exe
 1. Tạo tài khoản GitHub (bật 2FA). Tạo repo mới, ví dụ `agios-bot` (**Public** là dễ nhất; nếu **Private** thì mỗi máy cần GitHub token chỉ-đọc, nhập ở tab Cài đặt).
 2. Giải nén thư mục này, đẩy toàn bộ lên repo (GitHub Desktop hoặc `git push`).
 3. Tạo bản phát hành đầu tiên: trên GitHub → Releases → *Draft a new release* → tag `v1.0.0` → Publish. (Hoặc `git tag v1.0.0 && git push --tags`.)
