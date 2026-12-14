@@ -9,6 +9,7 @@ import re
 import time
 from datetime import datetime
 
+import jpparse
 import store
 
 READY = "Bot đang sẵn sàng"
@@ -921,7 +922,7 @@ class Engine:
       if (document.readyState !== 'loading') start(); else document.addEventListener('DOMContentLoaded', start);
     })();"""
 
-    def jp_watch(self, acc, interval, on_sample):
+    def jp_watch(self, acc, interval, on_sample, on_wins=None):
         """Theo dõi quỹ JP gần như tức thời, KHÔNG cần đăng nhập (acc=None). Nguồn tin (nguồn nào có trước thì dùng):
         1) khung WebSocket đẩy về; 2) trả lời XHR/fetch của trang; 3) MutationObserver trong trang (bắt thay đổi chữ ngay khi trang cập nhật);
         4) tự gọi lại API đã phát hiện bằng fetch trong trang (mỗi `interval` giây, có thể < 1s) mà không tải lại trang;
@@ -958,7 +959,12 @@ class Engine:
                 u = resp.url
                 body = resp.text()
                 api_seen.setdefault(u.split("?")[0], body[:300])
-                best = jwalk_best(json.loads(body))
+                parsed = json.loads(body)
+                if on_wins:
+                    wl = jpparse.find_win_lists(parsed)
+                    if wl:
+                        on_wins(wl, "API")
+                best = jwalk_best(parsed)
                 if best:
                     if state["api"] is None or state["api"][0].split("?")[0] == u.split("?")[0]:
                         state["api"] = (u, best[0])
@@ -976,7 +982,12 @@ class Engine:
                     if len(ws_seen) and ws_seen[ws.url] <= 3:
                         api_seen.setdefault("WS " + ws.url, text[:300])
                     try:
-                        best = jwalk_best(json.loads(text))
+                        parsed = json.loads(text)
+                        if on_wins:
+                            wl = jpparse.find_win_lists(parsed)
+                            if wl:
+                                on_wins(wl, "WebSocket")
+                        best = jwalk_best(parsed)
                         if best:
                             push(best[1], "WebSocket")
                             return
@@ -1011,16 +1022,32 @@ class Engine:
             except Exception:
                 pass
             self._dump_page(page, "jp_trang")
+            if on_wins:
+                try:
+                    rows = jpparse.parse_text_rows(self._ev_text(page))
+                    if rows:
+                        on_wins(rows, "trang")
+                except Exception:
+                    pass
             if state["n"] == 0:
                 if not acc:
                     raise StepError("không đọc được quỹ JP khi chưa đăng nhập (trang cần đăng nhập, hoặc số nằm chỗ khác): chọn một acc để đăng nhập, hoặc gửi file debug\\jp_* để chỉnh")
                 self.log("   (chưa tìm thấy số quỹ JP: đã lưu trang + danh sách API vào debug, gửi lại để chỉnh)")
             self.log(f"   nguồn tin: WebSocket {len(ws_seen)}, API {len(api_seen)}, tự gọi lại API: {'có' if state['api'] else 'không'}")
             last_reload = time.time()
+            last_rows = 0.0
             fetch_fail = 0
             while True:
                 self.sleep(min(max(0.3, interval), 5))
                 now = time.time()
+                if on_wins and now - last_rows >= 3:   # danh sách "lịch sử nổ / người trúng" hiện trên trang
+                    last_rows = now
+                    try:
+                        rows = jpparse.parse_text_rows(self._ev_text(page))
+                        if rows:
+                            on_wins(rows, "trang")
+                    except Exception:
+                        pass
                 if acc and not self._IN.search(self._ev_text(page)) and now - state["last_ts"] > 60:
                     raise StepError("phiên trang sự kiện bị đăng xuất / hết hạn")
                 # tự gọi lại API đã phát hiện (không tải lại trang)

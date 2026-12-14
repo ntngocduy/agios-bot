@@ -426,7 +426,17 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/settings":
             return self._json(store.public_settings())
         if p == "/api/jp/state":
-            return self._json(jp.JP.state())
+            return self._json(jp.JP.state(full=(q.get("full") or ["1"])[0] != "0"))
+        if p in ("/api/jp/wins.csv", "/api/jp/history.csv"):
+            kind = "history" if "history" in p else "wins"
+            data = jp.JP.export_csv(kind)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="jp-{kind}.csv"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if p == "/api/check/log":
             return self._json(CHECKER.get_log(int((q.get("since") or ["0"])[0])))
         if p == "/api/log":
@@ -469,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
         if p == "/api/jp/start":
-            return self._json(jp.JP.start(str(b.get("user", "")), b.get("interval")))
+            return self._json(jp.JP.resume())
         if p == "/api/jp/stop":
             return self._json(jp.JP.stop())
         if p == "/api/check":

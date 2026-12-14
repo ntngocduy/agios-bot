@@ -84,6 +84,11 @@ def run(runtime_version=1, root=None, open_browser=True):
     except Exception:
         pass
 
+    try:
+        import jp
+        jp.JP.start_supervisor()   # tự theo dõi quỹ JP khi có link sự kiện
+    except Exception:
+        pass
     if store.get_settings().get("auto_check_updates"):
         threading.Thread(target=_safe_check, daemon=True).start()
     if open_browser:

@@ -65,6 +65,7 @@ function showTab(name) {
   if (name === "results") loadResults();
   if (name === "accounts") loadAccounts();
   if (name === "track") loadTrack();
+  if (name === "event") pollJP();
   if (name === "settings") loadSettings();
 }
 $$("#nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -478,28 +479,79 @@ async function pollChkLog() {
 setInterval(() => { if ($("#tab-track").classList.contains("active")) pollChkLog(); }, 1500);
 
 
-// ---------------------------------------------------------------- quỹ JP
+// ---------------------------------------------------------------- sự kiện: quỹ JP
 const fmtJ = (n) => (n == null ? "—" : Number(n).toLocaleString("vi-VN") + " FC");
+let jpState = null, jpInit = false;
+function drawLine(cv, pts) {
+  const w = cv.clientWidth || 500, hgt = cv.height; cv.width = w;
+  const g = cv.getContext("2d"); g.clearRect(0, 0, w, hgt);
+  if (!pts || pts.length < 2) { g.fillStyle = "#64748b"; g.fillText("Chưa đủ dữ liệu", 10, 20); return; }
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys) * 1.05;
+  g.strokeStyle = "#fbbf24"; g.lineWidth = 2; g.beginPath();
+  pts.forEach((p, i) => { const x = ((p[0] - x0) / Math.max(1, x1 - x0)) * (w - 4) + 2, y = hgt - 4 - (p[1] / y1) * (hgt - 10); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+}
+function drawBars(cv, bins) {
+  const w = cv.clientWidth || 500, hgt = cv.height; cv.width = w;
+  const g = cv.getContext("2d"); g.clearRect(0, 0, w, hgt);
+  if (!bins || !bins.length) return;
+  const mx = Math.max(...bins.map((b) => b[1]), 1), bw = (w - 4) / bins.length;
+  g.fillStyle = "#fbbf24";
+  bins.forEach((b, i) => { const hh = (b[1] / mx) * (hgt - 18); g.fillRect(2 + i * bw, hgt - 14 - hh, Math.max(1, bw - 2), hh); });
+  g.fillStyle = "#64748b"; g.font = "10px sans-serif";
+  g.fillText(fmtInt(bins[0][0]), 2, hgt - 2); const t = fmtInt(bins[bins.length - 1][0] + 1000); g.fillText(t, w - g.measureText(t).width - 2, hgt - 2);
+}
 async function pollJP() {
+  if (!$("#tab-event").classList.contains("active")) return;
   const r = await api("/api/jp/state");
   if (!r || r.error) return;
-  $("#jpStart").classList.toggle("hidden", !!r.running);
-  $("#jpStop").classList.toggle("hidden", !r.running);
+  jpState = r;
+  const bd = $("#jpBadge");
+  bd.textContent = r.running ? "● Đang theo dõi" + (r.last && r.last.src ? " (" + r.last.src + ")" : "") : (r.paused ? "⏸ Đã tạm dừng" : (r.err ? "⚠ Lỗi, sẽ tự thử lại" : "○ Chưa chạy"));
+  bd.className = "chip " + (r.running ? "ok" : (r.err ? "bad" : "warn"));
+  $("#jpToggle").textContent = r.running ? "⏸ Tạm dừng" : "▶ Tiếp tục";
+  if (!jpInit) { jpInit = true; $("#jpAuto").checked = r.auto; const s = await api("/api/settings"); $("#jpUser").value = (s && s.jp_user) || ""; }
   const st = r.stats || {};
   $("#jpPool").textContent = r.last && r.last.pool != null ? fmtJ(r.last.pool) : "—";
-  $("#jpCnt").textContent = st.count || 0;
-  $("#jpAvg").textContent = st.avg ? fmtJ(st.avg) : "—";
+  $("#jpRate").textContent = r.rate != null ? "+" + fmtInt(r.rate) + " FC/phút" : "";
+  $("#jpCnt").textContent = fmtInt(st.wins_total != null ? st.wins_total : st.count) + " lần";
+  $("#jpMed").textContent = st.median ? fmtJ(st.median) : "—";
   $("#jpRange").textContent = st.min ? `${fmtInt(st.min)} – ${fmtInt(st.max)}` : "—";
-  $("#jpGap").textContent = st.gap_avg || "—";
-  $("#jpProb").textContent = st.p_next
-    ? `Theo ${st.samples_above} lần nổ đã ghi cao hơn mức quỹ hiện tại: xác suất nổ trước khi quỹ thêm 500 FC = ${st.p_next["500"]}%, 1.000 FC = ${st.p_next["1000"]}%, 2.000 FC = ${st.p_next["2000"]}%, 4.000 FC = ${st.p_next["4000"]}%. Mức nổ kỳ vọng ≈ ${fmtInt(st.expected_level)} FC.`
-    : "Cần ≥20 lần nổ đã ghi (và quỹ hiện tại thấp hơn một số mức nổ) để ước tính xác suất.";
+  $("#jpGap").textContent = st.gap_avg ? st.gap_avg + " phút" : "—";
+  const pred = [];
+  const pool = r.last && r.last.pool;
+  if (st.p_next) {
+    pred.push(`Quỹ lúc này đã vượt ${fmtInt(pool)} FC; còn ${st.samples_above} lần nổ đã ghi cao hơn mức này.`);
+    pred.push(`Khả năng nổ trước khi quỹ tăng thêm 1.000 FC: ${st.p_next["1000"]}% (500 FC: ${st.p_next["500"]}%, 2.000 FC: ${st.p_next["2000"]}%, 4.000 FC: ${st.p_next["4000"]}%)`);
+    const eta = r.rate ? ` (khoảng ${(Math.max(0, st.expected_level - pool) / r.rate).toFixed(1)} phút nữa)` : "";
+    pred.push(`Mức nổ dự kiến: ${fmtInt(st.expected_level)} FC${eta}`);
+  } else pred.push(st.count >= 20 ? "Quỹ hiện tại thấp hơn gần hết mức nổ đã ghi hoặc chưa đủ mẫu cao hơn." : `Cần ≥20 lần nổ để ước tính (đã ghi ${st.count || 0}).`);
+  pred.push("Ước tính từ các lần nổ trước, không chắc chắn.");
+  $("#jpPred").replaceChildren(...pred.map((t) => h("li", {}, t)));
+  const wins = r.wins || [];
+  $("#jpChips").replaceChildren(...wins.slice(0, 24).map((w) => h("span", { class: "chip" + (w.level >= 15000 ? " warn" : "") }, fmtInt(w.level))));
+  $("#jpWinsSrc").textContent = r.wins_src === "list" ? "(đọc từ danh sách trên trang)" : (wins.length ? "(chưa đọc được người trúng: mức nổ suy từ quỹ tụt)" : "");
+  $("#jpTbl tbody").replaceChildren(...wins.slice(0, 200).map((w) => h("tr", {},
+    h("td", {}, (w.time || "").slice(5)), h("td", { class: "num", style: "color:#fbbf24" }, fmtInt(w.level) + " FC"),
+    h("td", {}, w.winner || "—"), h("td", { class: "small" }, w.gap_min ? String(w.gap_min).replace(".", ",") + " phút" : "—"))));
+  drawLine($("#jpChart"), r.chart); drawBars($("#jpHist"), r.hist);
   $("#jpLog").textContent = (r.log || []).join("\n") + (r.err ? "\nLỗi: " + r.err : "");
 }
-$("#jpStart").addEventListener("click", async () => {
-  const r = await api("/api/jp/start", { user: $("#jpUser").value.trim(), interval: Number($("#jpInt").value) || 1 });
-  toast(r.ok ? "Đang ghi nhận quỹ JP bằng acc " + r.user : (r.error || "Lỗi"), !r.ok);
-  pollJP();
+async function jpDownload(path, name) {
+  const r = await fetch(path, { headers: { "X-Token": TOKEN } });
+  const a = h("a", { href: URL.createObjectURL(await r.blob()), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+$("#jpExpWins").addEventListener("click", () => jpDownload("/api/jp/wins.csv", "jp-lich-su-no.csv"));
+$("#jpExpHist").addEventListener("click", () => jpDownload("/api/jp/history.csv", "jp-quy-theo-thoi-gian.csv"));
+$("#jpToggle").addEventListener("click", async () => {
+  if (jpState && jpState.running) await api("/api/jp/stop", {});
+  else { const r = await api("/api/jp/start", {}); if (!r.ok) toast(r.error || "Lỗi", true); }
+  setTimeout(pollJP, 500);
 });
-$("#jpStop").addEventListener("click", async () => { await api("/api/jp/stop", {}); toast("Đang dừng ghi nhận..."); });
-setInterval(() => { if ($("#tab-track").classList.contains("active")) pollJP(); }, 1500);
+$("#jpSave").addEventListener("click", async () => {
+  await api("/api/settings", { jp_auto: $("#jpAuto").checked, jp_user: $("#jpUser").value.trim() });
+  toast("Đã lưu. Áp dụng khi bấm Tiếp tục / mở lại app.");
+});
+setInterval(pollJP, 1500);

@@ -61,6 +61,9 @@ DEFAULT_SETTINGS = {
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
     "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
+    "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
+    "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
+    "jp_interval": 1,
     "check_workers": 3,           # số acc kiểm tra FC/MC cùng lúc
     "event_url": "",              # trang sự kiện có ô FC/MC (đọc số dư ở cuối mỗi acc)
     "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]
