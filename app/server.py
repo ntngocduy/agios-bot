@@ -318,6 +318,55 @@ class Ctx:
     update_lock = threading.Lock()
 
 
+class SsoManager:
+    """Lấy sso_key: mở cửa sổ trình duyệt để người dùng đăng nhập acc, đọc cookie sso_key rồi lưu cho acc."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.running = False
+        self.user = ""
+        self.msg = ""
+        self.ok = None
+
+    def get(self):
+        with self.lock:
+            return {"running": self.running, "user": self.user, "msg": self.msg, "ok": self.ok}
+
+    def start(self, user):
+        with self.lock:
+            if self.running:
+                return {"ok": False, "error": "Đang lấy sso_key cho " + self.user + ", hãy xong việc đó trước."}
+            acc = next((a for a in store.list_accounts(reveal=True) if a["user"] == user), None)
+            if not acc:
+                return {"ok": False, "error": "Không có acc này (bấm Lưu danh sách trước)."}
+            self.running, self.user, self.msg, self.ok = True, user, "Đang mở trình duyệt...", None
+            threading.Thread(target=self._run, args=(acc,), daemon=True).start()
+        return {"ok": True}
+
+    def _say(self, m):
+        with self.lock:
+            self.msg = m
+
+    def _run(self, acc):
+        cfg = store.get_settings()
+        engine = eng.Engine(cfg, self._say, lambda: False, 0)
+        try:
+            engine.start(light=True)
+            key = engine.get_sso_key(acc, (cfg.get("sso_url") or "https://account.garena.com/").strip(), on_status=self._say)
+            store.set_sso(acc["user"], key, use=True)
+            with self.lock:
+                self.ok, self.msg = True, "Đã lấy và lưu sso_key cho " + acc["user"] + "."
+        except Exception as e:  # noqa
+            with self.lock:
+                self.ok, self.msg = False, "Lỗi: " + str(e)[:200]
+        finally:
+            engine.close()
+            with self.lock:
+                self.running = False
+
+
+SSO = SsoManager()
+
 MANAGER = RunManager()
 CHECKER = CheckManager(MANAGER)
 import jp  # noqa: E402
@@ -425,6 +474,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(store.list_accounts())
         if p == "/api/settings":
             return self._json(store.public_settings())
+        if p == "/api/sso/state":
+            return self._json(SSO.get())
         if p == "/api/hunt/state":
             import hunter
             return self._json(hunter.HUNT.get())
@@ -481,6 +532,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
+        if p == "/api/sso/get":
+            return self._json(SSO.start(str(b.get("user", ""))))
         if p == "/api/hunt/start":
             import hunter
             return self._json(hunter.HUNT.start())

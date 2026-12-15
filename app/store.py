@@ -61,6 +61,7 @@ DEFAULT_SETTINGS = {
     "discord_mode": "each",       # each | errors | summary
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
     "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
+    "sso_url": "https://account.garena.com/",   # trang để lấy sso_key
     "welcomed": False,           # đã xem màn hình chào lần đầu
     "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
     "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
@@ -181,7 +182,11 @@ def list_accounts(reveal=False) -> list:
             if reveal:
                 item["pass"] = secure.decrypt(a.get("pass", ""))
                 item["c2"] = secure.decrypt(a.get("c2", ""))
+                item["sso"] = secure.decrypt(a.get("sso", ""))
+                item["use_sso"] = bool(a.get("use_sso"))
             else:
+                item["has_sso"] = bool(a.get("sso"))
+                item["use_sso"] = bool(a.get("use_sso"))
                 item["has_pass"] = bool(a.get("pass"))
                 item["has_c2"] = bool(a.get("c2"))
             out.append(item)
@@ -201,10 +206,14 @@ def save_accounts(items: list) -> list:
             prev = old.get(user, {})
             pw = str(it.get("pass", "") or "")
             c2 = str(it.get("c2", "") or "")
+            sso = str(it.get("sso", "") or "").strip()
+            clear_sso = bool(it.get("clear_sso"))
             new.append({
                 "user": user,
                 "pass": secure.encrypt(pw) if pw else prev.get("pass", ""),
                 "c2": secure.encrypt(c2) if c2 else prev.get("c2", ""),
+                **({"sso": secure.encrypt(sso)} if sso else ({"sso": prev["sso"]} if prev.get("sso") and not clear_sso else {})),
+                **({"use_sso": True} if prev.get("use_sso") and not clear_sso else {}),
                 "group": str(it.get("group") or f"Đợt {i // 10 + 1}").strip(),
                 "enabled": bool(it.get("enabled", True)),
                 **({"matches": prev["matches"]} if prev.get("matches") else {}),
@@ -232,8 +241,35 @@ def set_matches(user: str, n):
         raise ValueError("Không có acc này")
 
 
+def set_sso(user: str, key: str, use: bool = True):
+    with _lock:
+        cur = _load_accounts()
+        for a in cur:
+            if a["user"] == user:
+                a["sso"] = secure.encrypt(key)
+                if use:
+                    a["use_sso"] = True
+                _write_json(ACCOUNTS_FILE, cur)
+                return True
+    return False
+
+
+def set_use_sso(user: str, on: bool = True):
+    """Nhớ acc này bị Garena yêu cầu xác minh -> lần sau đăng nhập thẳng bằng sso_key."""
+    with _lock:
+        cur = _load_accounts()
+        for a in cur:
+            if a["user"] == user:
+                if on:
+                    a["use_sso"] = True
+                else:
+                    a.pop("use_sso", None)
+                _write_json(ACCOUNTS_FILE, cur)
+                return
+
+
 def import_accounts(text: str) -> dict:
-    """Nhận dòng dạng  user|mật khẩu|C2  (hoặc cách nhau bằng dấu phẩy / tab)."""
+    """Nhận dòng dạng  user|mật khẩu|C2  hoặc  user|mật khẩu|C2|sso_key  (cách nhau bằng | hoặc tab; dấu phẩy/chấm phẩy nếu dòng không có |)."""
     added = updated = skipped = 0
     with _lock:
         cur = _load_accounts()
@@ -242,17 +278,21 @@ def import_accounts(text: str) -> dict:
             line = line.strip()
             if not line or line.lower().startswith("garena_user"):
                 continue
-            parts = [p.strip() for p in re.split(r"[|\t,;]", line)]
+            parts = [p.strip() for p in re.split(r"[|\t]" if ("|" in line or "\t" in line) else r"[,;]", line)]
             if len(parts) < 3 or not parts[0]:
                 skipped += 1
                 continue
             user, pw, c2 = parts[0], parts[1], parts[2]
+            sso = parts[3] if len(parts) > 3 else ""
             if user in idx:
                 idx[user]["pass"] = secure.encrypt(pw)
                 idx[user]["c2"] = secure.encrypt(c2)
+                if sso:
+                    idx[user]["sso"] = secure.encrypt(sso)
                 updated += 1
             else:
                 a = {"user": user, "pass": secure.encrypt(pw), "c2": secure.encrypt(c2),
+                     **({"sso": secure.encrypt(sso)} if sso else {}),
                      "group": f"Đợt {len(cur) // 10 + 1}", "enabled": True}
                 cur.append(a)
                 idx[user] = a

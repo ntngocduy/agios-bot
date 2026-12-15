@@ -77,7 +77,7 @@ let accRows = [];      // bản đang sửa trong bảng
 async function loadAccounts() {
   accounts = (await api("/api/accounts")) || [];
   if (!Array.isArray(accounts)) accounts = [];
-  accRows = accounts.map((a) => ({ user: a.user, pass: "", c2: "", group: a.group, enabled: a.enabled, has_pass: a.has_pass, has_c2: a.has_c2 }));
+  accRows = accounts.map((a) => ({ user: a.user, pass: "", c2: "", group: a.group, enabled: a.enabled, has_pass: a.has_pass, has_c2: a.has_c2, sso: "", has_sso: a.has_sso, use_sso: a.use_sso }));
   renderAccTable();
   renderGroupSel();
   $("#accCount").textContent = accounts.length;
@@ -89,6 +89,8 @@ function renderAccTable() {
     h("td", {}, h("input", { value: r.user, placeholder: "tên acc", oninput: (e) => (r.user = e.target.value) })),
     h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.pass, placeholder: r.has_pass ? "đã lưu (để trống = giữ)" : "mật khẩu", oninput: (e) => (r.pass = e.target.value) })),
     h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.c2, placeholder: r.has_c2 ? "đã lưu" : "C2", style: "min-width:80px;width:100px", oninput: (e) => (r.c2 = e.target.value) })),
+    h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.sso, placeholder: r.has_sso ? (r.use_sso ? "đã lưu (đang dùng)" : "đã lưu") : "sso_key (nếu cần)", title: "Dán sso_key khi Garena báo 'yêu cầu xác minh'. Để trống = giữ.", style: "min-width:110px;width:130px", oninput: (e) => (r.sso = e.target.value) }),
+      " ", h("button", { class: "btn ghost sm", type: "button", title: "Mở cửa sổ đăng nhập Garena để lấy sso_key cho acc này (bạn tự đăng nhập / xác minh)", onclick: () => getSso(r.user) }, "Lấy")),
     h("td", {}, h("input", { value: r.group, style: "width:110px", oninput: (e) => (r.group = e.target.value) })),
     h("td", {}, h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => (r.enabled = e.target.checked) })),
     h("td", {}, h("span", { class: "x", title: "Xóa dòng", onclick: () => { accRows.splice(i, 1); renderAccTable(); } }, "✕")),
@@ -105,7 +107,7 @@ $("#addRow").addEventListener("click", () => {
 $("#saveAcc").addEventListener("click", async () => {
   const bad = accRows.find((r) => r.user.trim() && !r.has_pass && !r.pass);
   if (bad) return toast(`Acc "${bad.user}" chưa có mật khẩu.`, true);
-  const res = await api("/api/accounts/save", { accounts: accRows.map((r) => ({ user: r.user, pass: r.pass, c2: r.c2, group: r.group, enabled: r.enabled })) });
+  const res = await api("/api/accounts/save", { accounts: accRows.map((r) => ({ user: r.user, pass: r.pass, c2: r.c2, sso: r.sso, group: r.group, enabled: r.enabled })) });
   if (res.ok) { toast("Đã lưu danh sách acc."); loadAccounts(); }
 });
 
@@ -597,3 +599,21 @@ setInterval(pollHunt, 1500);
   $("#welAgree").addEventListener("change", (e) => ($("#welOk").disabled = !e.target.checked));
   $("#welOk").addEventListener("click", async () => { await api("/api/settings", { welcomed: true }); $("#welcome").classList.add("hidden"); showTab("settings"); });
 })();
+
+// ---------------------------------------------------------------- lấy sso_key
+async function getSso(user) {
+  if (!user || !user.trim()) return toast("Nhập tên acc và bấm Lưu danh sách trước.", true);
+  const r = await api("/api/sso/get", { user: user.trim() });
+  if (!r.ok) return toast(r.error || "Lỗi", true);
+  toast("Đang mở cửa sổ trình duyệt: hãy đăng nhập acc " + user + " ở đó.");
+  pollSso();
+}
+let ssoTimer = null;
+async function pollSso() {
+  clearTimeout(ssoTimer);
+  const r = await api("/api/sso/state"); if (!r || r.error) return;
+  const el = $("#ssoMsg");
+  el.textContent = r.msg ? (r.running ? "⏳ " : (r.ok ? "✅ " : "⚠ ")) + r.msg : "";
+  if (r.running) ssoTimer = setTimeout(pollSso, 1500);
+  else if (r.ok) loadAccounts();
+}

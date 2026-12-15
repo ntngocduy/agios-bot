@@ -96,7 +96,7 @@
         <p class="hint">Mật khẩu được mã hóa bằng tài khoản Windows của bạn và chỉ lưu trên máy này. Để trống ô mật khẩu = giữ nguyên mật khẩu đã lưu.</p>
         <div class="tbl-wrap">
           <table id="accTbl">
-            <thead><tr><th>Acc</th><th>Mật khẩu Garena</th><th>Mật khẩu C2</th><th>Nhóm</th><th>Bật</th><th></th></tr></thead>
+            <thead><tr><th>Acc</th><th>Mật khẩu Garena</th><th>Mật khẩu C2</th><th title="Tuỳ chọn: dùng khi Garena yêu cầu xác minh acc">sso_key</th><th>Nhóm</th><th>Bật</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -104,7 +104,7 @@
       <dialog id="importDlg">
         <h2>Nhập hàng loạt</h2>
         <p class="hint">Mỗi dòng một acc, dạng <code>acc|mật khẩu|C2</code> (cũng nhận dấu phẩy hoặc tab, dán thẳng từ Excel được).</p>
-        <textarea id="importText" rows="10" placeholder="acc01|matkhau|1234"></textarea>
+        <textarea id="importText" rows="10" placeholder="acc01|matkhau|1234  hoặc  acc01|matkhau|1234|sso_key"></textarea>
         <div class="row gap right"><button class="btn ghost" id="importCancel">Hủy</button><button class="btn primary" id="importOk">Nhập</button></div>
       </dialog>
     </section>

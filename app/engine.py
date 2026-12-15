@@ -16,6 +16,7 @@ READY = "Bot đang sẵn sàng"
 LOGIN_BTN = "Đăng nhập Garena & C2"
 LOGIN_FORM = "form:has(button.login-submit)"   # hộp đăng nhập Garena (cả 3 ô đều là type=text)
 RATE_RE = re.compile(r"Mỗi\s*\d+\s*phút chỉ được đổi", re.I)
+VERIFY_RE = re.compile(r"YÊU\s*CẦU\s*XÁC\s*MINH", re.I)   # "GARENA ĐANG YÊU CẦU XÁC MINH TÀI KHOẢN NÀY"
 
 HINTS = [
     ("chưa được cập nhật", "Acc cần vào game FC Online 1 lần để cập nhật mùa giải GLXH, rồi chạy lại."),
@@ -298,7 +299,7 @@ class Engine:
         else:
             self.log("   đã quá 5 phút kể từ lần đăng nhập trước -> đổi acc ngay")
 
-    def login_outcome(self, form, timeout=40):
+    def login_outcome(self, form, timeout=40, check_verify=True):
         end = time.time() + timeout
         while time.time() < end:
             try:
@@ -309,9 +310,114 @@ class Engine:
                 return "ok"
             if RATE_RE.search(text):
                 return "rate"
+            if check_verify and VERIFY_RE.search(text):
+                return "verify"
             self.sleep(0.5)
         msgs = self.page.locator("[role=alert], [class*=toast], [class*=error], [class*=alert]").all_inner_texts()
         return "fail:" + " | ".join(m.strip() for m in msgs if m.strip())[:200]
+
+    def _sso_login(self, form, acc):
+        """Đăng nhập bằng sso_key: bấm 'Đăng nhập bằng sso_key', dán key (và điền tên acc / mật khẩu nếu khung vẫn có ô đó), bấm Đăng nhập.
+        Không tự vượt xác minh: chỉ dùng sso_key do chính chủ cung cấp."""
+        # chú ý: dòng cảnh báo cũng chứa chữ "đăng nhập bằng sso_key" -> chỉ chọn nút/liên kết có đúng chữ đó
+        link = form.locator("button, a, [role=button]").filter(has_text=re.compile(r"^\s*đăng nhập bằng sso_key\s*$", re.I))
+        if link.count() == 0:
+            link = form.get_by_text(re.compile(r"^\s*đăng nhập bằng sso_key\s*$", re.I))
+        if link.count() == 0:
+            self._dump_page(self.page, "sso_link")
+            raise StepError("không thấy nút 'Đăng nhập bằng sso_key' trong khung đăng nhập")
+        link.last.click()
+        self.sleep(1)
+        els = form.locator("input:visible, textarea:visible")
+        info = []
+        for i in range(els.count()):
+            e = els.nth(i)
+            try:
+                typ = (e.get_attribute("type") or "text").lower()
+                if typ in ("checkbox", "radio", "submit", "button", "hidden"):
+                    continue
+                blob = " ".join(filter(None, [e.get_attribute("placeholder"), e.get_attribute("name"), e.get_attribute("id"), e.get_attribute("aria-label")]))
+                info.append((e, typ, blob, e.evaluate("n => n.tagName")))
+            except Exception:
+                continue
+        sso_el = next((x for x in info if re.search(r"sso", x[2], re.I)), None) or next((x for x in info if x[3] == "TEXTAREA"), None)
+        c2_el = next((x for x in info if x is not sso_el and re.search(r"chữ số|c2|cấp\s*2", x[2], re.I)), None)
+        rest = [x for x in info if x is not sso_el and x is not c2_el]
+        if sso_el is None:   # không nhận ra ô sso_key theo chữ: lấy ô chữ cuối cùng không phải mật khẩu
+            cand = [x for x in rest if x[1] != "password"]
+            if cand:
+                sso_el = cand[-1]
+                rest = [x for x in rest if x is not sso_el]
+        if sso_el is None:
+            self._dump_page(self.page, "sso_form")
+            raise StepError("không thấy ô nhập sso_key sau khi bấm 'Đăng nhập bằng sso_key' (đã lưu trang vào debug)")
+        sso_el[0].fill(acc["sso"])
+        filled = ["sso_key"]
+        if c2_el is None and rest:      # khung chỉ còn 1 ô nữa: coi là Mật khẩu cấp 2
+            c2_el = rest[-1]
+            rest = rest[:-1]
+        if c2_el is not None:
+            c2_el[0].fill(acc.get("c2", ""))
+            filled.append("C2")
+        for x in rest:                  # ô tên acc nếu khung vẫn có
+            try:
+                if x[1] != "password" and not (x[0].input_value() or "").strip():
+                    x[0].fill(acc["user"])
+                    filled.append("tên acc")
+            except Exception:
+                pass
+        self.log("   đăng nhập bằng sso_key (đã điền: " + ", ".join(filled) + ")")
+        btn = form.locator("button.login-submit:visible, button[type=submit]:visible").first
+        btn.click()
+
+    def get_sso_key(self, acc, url, timeout=420, on_status=None):
+        """Mở CỬA SỔ trình duyệt thật tới account.garena.com để BẠN đăng nhập (tự làm xác minh / OTP nếu Garena hỏi),
+        rồi đọc cookie sso_key của phiên đó. App có thể điền sẵn tên + mật khẩu nhưng không tự vượt xác minh."""
+        order = [self.cfg.get("browser", "msedge")] + [c for c in ("msedge", "chrome") if c != self.cfg.get("browser")]
+        browser = None
+        for ch in order:
+            try:
+                kw = dict(headless=bool(self.cfg.get("_sso_headless", False)))
+                if ch in ("msedge", "chrome"):
+                    kw["channel"] = ch
+                browser = self.pw.chromium.launch(**kw)
+                break
+            except Exception:
+                continue
+        if browser is None:
+            raise StepError("không mở được trình duyệt")
+        say = on_status or (lambda m: None)
+        ctx = browser.new_context(viewport={"width": 1100, "height": 800})
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            self.sleep(3)
+            say("Đã mở cửa sổ đăng nhập Garena. Đăng nhập acc " + acc["user"] + " (làm xác minh nếu Garena hỏi). App sẽ tự lấy sso_key khi xong.")
+            try:   # điền sẵn tên + mật khẩu (nếu thấy ô); bước bấm Đăng nhập và xác minh để bạn làm
+                for fr in page.frames:
+                    pw_in = fr.locator("input[type=password]:visible")
+                    if pw_in.count():
+                        us = fr.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=submit]):not([type=radio]):visible").first
+                        us.fill(acc["user"])
+                        pw_in.first.fill(acc["pass"])
+                        say("Đã điền sẵn tên và mật khẩu. Bấm Đăng nhập trong cửa sổ, làm xác minh nếu có.")
+                        break
+            except Exception:
+                pass
+            end = time.time() + timeout
+            while time.time() < end:
+                for c in ctx.cookies():
+                    if c.get("name") == "sso_key" and ("garena" in (c.get("domain") or "") or (c.get("domain") or "") in ("127.0.0.1", "localhost")) and len(c.get("value") or "") >= 16:
+                        return c["value"]
+                self.sleep(2)
+            raise StepError("hết thời gian chờ mà chưa lấy được sso_key (bạn chưa đăng nhập xong?)")
+        finally:
+            try:
+                ctx.close()
+                browser.close()
+            except Exception:
+                pass
 
     def garena_login(self, acc):
         name = acc["user"]
@@ -325,12 +431,34 @@ class Engine:
             inputs = form.locator("input.login-input")
             if inputs.count() < 3:
                 raise StepError("hộp đăng nhập Garena không có đủ 3 ô nhập")
-            inputs.nth(0).fill(name)
-            inputs.nth(1).fill(acc["pass"])
-            inputs.nth(2).fill(acc["c2"])
-            stamp = time.time()  # agios tính 5 phút từ lúc bấm đăng nhập
-            form.locator("button.login-submit").click()
-            res = self.login_outcome(form)
+            if acc.get("sso") and acc.get("use_sso"):   # acc này từng bị Garena yêu cầu xác minh: vào thẳng bằng sso_key
+                self.log("   acc này dùng sso_key")
+                stamp = time.time()
+                self._sso_login(form, acc)
+                res = self.login_outcome(form, check_verify=False)
+                if res != "ok" and not res.startswith("fail"):
+                    pass
+                elif res.startswith("fail"):
+                    raise StepError("đăng nhập bằng sso_key không được (sso_key hết hạn hoặc sai?): " + res[5:] + ". Hãy lấy sso_key mới cho acc này.")
+            else:
+                inputs.nth(0).fill(name)
+                inputs.nth(1).fill(acc["pass"])
+                inputs.nth(2).fill(acc["c2"])
+                stamp = time.time()  # agios tính 5 phút từ lúc bấm đăng nhập
+                form.locator("button.login-submit").click()
+                res = self.login_outcome(form)
+            if res == "verify":
+                if not acc.get("sso"):
+                    raise StepError("Garena yêu cầu xác minh acc này: cần sso_key. Nhập sso_key cho acc ở tab Tài khoản (cột sso_key) rồi chạy lại")
+                self.log("   Garena yêu cầu xác minh -> đăng nhập bằng sso_key")
+                stamp = time.time()
+                self._sso_login(form, acc)
+                res = self.login_outcome(form, check_verify=False)
+                if res.startswith("fail"):
+                    raise StepError("đăng nhập bằng sso_key không được (sso_key hết hạn hoặc sai?): " + res[5:] + ". Hãy lấy sso_key mới cho acc này.")
+                if res == "ok":
+                    store.set_use_sso(name, True)
+                    acc["use_sso"] = True
             if res == "ok":
                 break
             if res == "rate":
