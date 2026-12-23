@@ -323,10 +323,14 @@ class Engine:
         link = form.locator("button, a, [role=button]").filter(has_text=re.compile(r"^\s*đăng nhập bằng sso_key\s*$", re.I))
         if link.count() == 0:
             link = form.get_by_text(re.compile(r"^\s*đăng nhập bằng sso_key\s*$", re.I))
-        if link.count() == 0:
+        already = form.locator("input:visible").evaluate_all("els => els.some(e => /sso/i.test((e.placeholder||'')+(e.name||'')+(e.id||'')))")
+        if already and form.get_by_text(re.compile(r"đăng nhập bằng mật khẩu", re.I)).count():
+            pass   # khung đã ở chế độ sso_key
+        elif link.count() == 0:
             self._dump_page(self.page, "sso_link")
             raise StepError("không thấy nút 'Đăng nhập bằng sso_key' trong khung đăng nhập")
-        link.last.click()
+        else:
+            link.last.click()
         self.sleep(1)
         els = form.locator("input:visible, textarea:visible")
         info = []
@@ -370,55 +374,6 @@ class Engine:
         btn = form.locator("button.login-submit:visible, button[type=submit]:visible").first
         btn.click()
 
-    def get_sso_key(self, acc, url, timeout=420, on_status=None):
-        """Mở CỬA SỔ trình duyệt thật tới account.garena.com để BẠN đăng nhập (tự làm xác minh / OTP nếu Garena hỏi),
-        rồi đọc cookie sso_key của phiên đó. App có thể điền sẵn tên + mật khẩu nhưng không tự vượt xác minh."""
-        order = [self.cfg.get("browser", "msedge")] + [c for c in ("msedge", "chrome") if c != self.cfg.get("browser")]
-        browser = None
-        for ch in order:
-            try:
-                kw = dict(headless=bool(self.cfg.get("_sso_headless", False)))
-                if ch in ("msedge", "chrome"):
-                    kw["channel"] = ch
-                browser = self.pw.chromium.launch(**kw)
-                break
-            except Exception:
-                continue
-        if browser is None:
-            raise StepError("không mở được trình duyệt")
-        say = on_status or (lambda m: None)
-        ctx = browser.new_context(viewport={"width": 1100, "height": 800})
-        page = ctx.new_page()
-        page.set_default_timeout(20000)
-        try:
-            page.goto(url, wait_until="domcontentloaded")
-            self.sleep(3)
-            say("Đã mở cửa sổ đăng nhập Garena. Đăng nhập acc " + acc["user"] + " (làm xác minh nếu Garena hỏi). App sẽ tự lấy sso_key khi xong.")
-            try:   # điền sẵn tên + mật khẩu (nếu thấy ô); bước bấm Đăng nhập và xác minh để bạn làm
-                for fr in page.frames:
-                    pw_in = fr.locator("input[type=password]:visible")
-                    if pw_in.count():
-                        us = fr.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=submit]):not([type=radio]):visible").first
-                        us.fill(acc["user"])
-                        pw_in.first.fill(acc["pass"])
-                        say("Đã điền sẵn tên và mật khẩu. Bấm Đăng nhập trong cửa sổ, làm xác minh nếu có.")
-                        break
-            except Exception:
-                pass
-            end = time.time() + timeout
-            while time.time() < end:
-                for c in ctx.cookies():
-                    if c.get("name") == "sso_key" and ("garena" in (c.get("domain") or "") or (c.get("domain") or "") in ("127.0.0.1", "localhost")) and len(c.get("value") or "") >= 16:
-                        return c["value"]
-                self.sleep(2)
-            raise StepError("hết thời gian chờ mà chưa lấy được sso_key (bạn chưa đăng nhập xong?)")
-        finally:
-            try:
-                ctx.close()
-                browser.close()
-            except Exception:
-                pass
-
     def garena_login(self, acc):
         name = acc["user"]
         self.wait_switch_slot(name)
@@ -428,23 +383,21 @@ class Engine:
             self.click_text(LOGIN_BTN)
             form = self.page.locator(LOGIN_FORM).first
             form.wait_for(state="visible", timeout=15000)
-            inputs = form.locator("input.login-input")
-            if inputs.count() < 3:
-                raise StepError("hộp đăng nhập Garena không có đủ 3 ô nhập")
-            if acc.get("sso") and acc.get("use_sso"):   # acc này từng bị Garena yêu cầu xác minh: vào thẳng bằng sso_key
-                self.log("   acc này dùng sso_key")
+            if acc.get("sso"):   # agios giờ đăng nhập bằng sso_key + C2: dùng key đã lưu cho acc
+                self.log("   đăng nhập bằng sso_key đã lưu")
                 stamp = time.time()
                 self._sso_login(form, acc)
                 res = self.login_outcome(form, check_verify=False)
-                if res != "ok" and not res.startswith("fail"):
-                    pass
-                elif res.startswith("fail"):
-                    raise StepError("đăng nhập bằng sso_key không được (sso_key hết hạn hoặc sai?): " + res[5:] + ". Hãy lấy sso_key mới cho acc này.")
+                if res.startswith("fail"):
+                    raise StepError("đăng nhập bằng sso_key không được (key hết hạn / sai C2?): " + res[5:] + ". Lấy sso_key mới cho acc rồi dán vào cột sso_key.")
             else:
+                inputs = form.locator("input.login-input")
+                if inputs.count() < 3:
+                    raise StepError("acc này chưa có sso_key và khung đăng nhập không còn ô mật khẩu: hãy nhập sso_key cho acc (tab Tài khoản)")
                 inputs.nth(0).fill(name)
                 inputs.nth(1).fill(acc["pass"])
                 inputs.nth(2).fill(acc["c2"])
-                stamp = time.time()  # agios tính 5 phút từ lúc bấm đăng nhập
+                stamp = time.time()  # agios tính thời gian từ lúc bấm đăng nhập
                 form.locator("button.login-submit").click()
                 res = self.login_outcome(form)
             if res == "verify":
@@ -573,6 +526,155 @@ class Engine:
         m = re.search(r"Lượt chưa dùng\s*(\d+)\s*lượt", self.body())
         return int(m.group(1)) if m else None
 
+    # ------------------------------------------------------------ Gala: bình chọn (đoán cấu trúc trang, cần chỉnh theo trang thật)
+    _GALA_JS = r"""() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 20 && r.height > 14 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'; };
+      const sels = '[class*=nominee],[class*=candidate],[class*=option],[class*=vote-item],[class*=card],[class*=item],[role=radio],[role=option],label,li';
+      const cands = [...document.querySelectorAll(sels)].filter((e) => vis(e) && (e.innerText || '').trim().length > 0 && (e.innerText || '').trim().length <= 60 && !e.querySelector(sels));
+      // nhóm theo phần tử cha chung có >= 2 đề cử
+      const groups = new Map();
+      for (const e of cands) { const p = e.parentElement; if (!p) continue; if (!groups.has(p)) groups.set(p, []); groups.get(p).push(e); }
+      let out = [];
+      for (const [p, els] of groups) {
+        if (els.length < 2) continue;
+        let title = '', n = p;
+        for (let i = 0; i < 4 && n && !title; i++, n = n.parentElement) {
+          const h = n.querySelector('h1,h2,h3,h4,h5,[class*=title],[class*=heading],[class*=category],[class*=hang-muc]');
+          if (h && !els.includes(h) && (h.innerText || '').trim() && (h.innerText || '').trim().length <= 80) title = h.innerText.trim().split('\n')[0];
+        }
+        const r = p.getBoundingClientRect();
+        out.push({title, y: r.top + window.scrollY, x: r.left, names: els.map((e) => (e.innerText || '').trim().split('\n')[0].slice(0, 50))});
+      }
+      out.sort((a, b) => Math.round(a.y / 50) - Math.round(b.y / 50) || a.x - b.x);
+      return out;
+    }"""
+
+    def _gala_open(self, acc):
+        url = (self.cfg.get("gala_url") or "").strip()
+        if not url:
+            raise StepError("chưa nhập link trang Gala (Cài đặt)")
+        self._ev_launch()
+        ctx = self.evb.new_context(viewport={"width": 1500, "height": 1000})
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        page.goto(url, wait_until="domcontentloaded")
+        self.sleep(4)
+        self._ev_blocked(page)
+        if self._ev_state(page, 10) != "in":
+            self.log("   Gala chưa đăng nhập -> đăng nhập Garena")
+            self._ev_login(ctx, page, acc, url)
+        try:
+            page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+        self.sleep(2)
+        return ctx, page
+
+    def gala_scan(self, acc):
+        """Đăng nhập 1 acc, liệt kê các hạng mục + đề cử đọc được trên trang (để người dùng chọn)."""
+        ctx, page = self._gala_open(acc)
+        try:
+            groups = []
+            for fr in page.frames:
+                try:
+                    groups += fr.evaluate(self._GALA_JS)
+                except Exception:
+                    pass
+            self._dump_page(page, "gala_trang")
+            return groups
+        finally:
+            ctx.close()
+
+    def gala_vote(self, acc, choices):
+        """Chọn mỗi hạng mục 1 đề cử (choices[i] = tên đề cử, hoặc '#N' = thứ N) rồi bấm Bình chọn. Trả về chữ kết quả."""
+        ctx, page = self._gala_open(acc)
+        try:
+            groups = page.evaluate(self._GALA_JS)
+            if len(groups) < len(choices):
+                self._dump_page(page, "gala_thieu_hang_muc")
+                raise StepError(f"chỉ nhận ra {len(groups)} hạng mục trên trang, cần {len(choices)} (đã lưu trang vào debug)")
+            for i, want in enumerate(choices):
+                g = groups[i]
+                names = g["names"]
+                idx = None
+                if re.fullmatch(r"#\d+", want or ""):
+                    idx = int(want[1:]) - 1
+                else:
+                    idx = next((k for k, n in enumerate(names) if (want or "").strip().lower() in n.lower()), None)
+                if idx is None or not 0 <= idx < len(names):
+                    raise StepError(f"hạng mục {i + 1}: không thấy đề cử '{want}'")
+                self._gala_click(page, i, idx)   # bấm theo vị trí của đúng nhóm i (tránh nhầm khi trùng tên giữa các hạng mục)
+                self.sleep(0.4)
+            btn = page.get_by_role("button", name=re.compile(r"bình\s*chọn|vote", re.I))
+            if not btn.count():
+                btn = page.locator("button, a, div[role=button]").filter(has_text=re.compile(r"^\s*bình\s*chọn\s*$|^\s*vote\s*$", re.I))
+            if not btn.count():
+                self._dump_page(page, "gala_khong_thay_nut")
+                raise StepError("không thấy nút Bình chọn")
+            btn.last.scroll_into_view_if_needed()
+            btn.last.click()
+            self.sleep(3)
+            self._ev_blocked(page)
+            txt = self._ev_text(page)
+            m = re.search(r"[^\n]{0,60}(thành công|đã bình chọn|cảm ơn|vui lòng|thất bại|lỗi|đã hết|không đủ)[^\n]{0,60}", txt, re.I)
+            res = m.group(0).strip() if m else "đã bấm Bình chọn (không đọc được thông báo)"
+            if re.search(r"vui lòng|thất bại|lỗi|đã hết|không đủ", res, re.I):
+                self._dump_page(page, "gala_loi")
+                raise StepError("Gala báo: " + res)
+            return res
+        finally:
+            ctx.close()
+
+    def _gala_click(self, page, gi, k):
+        """Bấm đề cử thứ k của nhóm thứ gi (nhóm tính lại đúng như bước quét)."""
+        xy = page.evaluate("""([gi, k]) => {
+            const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 20 && r.height > 14 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'; };
+            const sels = '[class*=nominee],[class*=candidate],[class*=option],[class*=vote-item],[class*=card],[class*=item],[role=radio],[role=option],label,li';
+            const cands = [...document.querySelectorAll(sels)].filter((e) => vis(e) && (e.innerText || '').trim().length > 0 && (e.innerText || '').trim().length <= 60 && !e.querySelector(sels));
+            const groups = new Map();
+            for (const e of cands) { const p = e.parentElement; if (!p) continue; if (!groups.has(p)) groups.set(p, []); groups.get(p).push(e); }
+            const arr = [...groups].filter(([p, els]) => els.length >= 2).map(([p, els]) => ({p, els, r: p.getBoundingClientRect()}));
+            arr.sort((a, b) => Math.round((a.r.top + scrollY) / 50) - Math.round((b.r.top + scrollY) / 50) || a.r.left - b.r.left);
+            const g = arr[gi]; if (!g || !g.els[k]) return null;
+            g.els[k].scrollIntoView({block: 'center'});
+            const r = g.els[k].getBoundingClientRect();
+            return [r.left + r.width / 2, r.top + r.height / 2];
+        }""", [gi, k])
+        if not xy:
+            raise StepError(f"không bấm được đề cử {k + 1} của hạng mục {gi + 1}")
+        page.mouse.click(xy[0], xy[1])
+        return xy
+
+    def run_manage(self):
+        """Quản Lý Cầu Thủ: bấm Nhận SVIP / Nhận Hộp Thư / Nhận Điểm CLB (chỉ các nút nhận quà, không mở gói, không khóa, không xả acc)."""
+        self.click_text("Quản Lý Cầu Thủ")
+        self.sleep(2)
+        done = []
+        for label, key in (("Nhận SVIP", "manage_svip"), ("Nhận Hộp Thư", "manage_mail"), ("Nhận Điểm CLB", "manage_club")):
+            if not self.cfg.get(key, True):
+                continue
+            try:
+                btn = self.page.get_by_role("button", name=re.compile(r"^\s*" + re.escape(label) + r"\s*$", re.I))
+                if not btn.count():
+                    btn = self.page.get_by_text(label, exact=True)
+                if not btn.count() or not btn.first.is_visible() or not btn.first.is_enabled():
+                    done.append(f"{label}: không có")
+                    continue
+                btn.first.click()
+                self.sleep(2.5)
+                for ok in ("Xác nhận", "OK", "Đồng ý"):   # hộp xác nhận (nếu có)
+                    b2 = self.page.get_by_role("button", name=re.compile(r"^\s*" + ok + r"\s*$", re.I))
+                    if b2.count() and b2.first.is_visible():
+                        b2.first.click()
+                        self.sleep(1.5)
+                        break
+                done.append(f"{label}: đã bấm")
+            except Stopped:
+                raise
+            except Exception as e:  # noqa
+                done.append(f"{label}: lỗi {str(e)[:40]}")
+        return "; ".join(done) or "tắt hết"
+
     def run_events(self):
         self.click_text("Sự kiện")
         if not self.wait_text("Lượt chưa dùng", True, 20):
@@ -631,6 +733,14 @@ class Engine:
         m = re.search(r"(\d[\d.,]*)\s*phiếu", t)
         if m:
             out["phieu"] = store.parse_amount(m.group(1))
+        # thanh tài nguyên: ... phiếu | EVO | ICON TM | FC | MC | Cúp | SP | BP   (màn rộng; màn hẹp có thể thiếu -> bỏ qua)
+        num = r"(\d[\d.,]*)"
+        m = re.search(r"phiếu\s+" + num + r"\s+" + num + r"\s+" + num + r"\s+" + num + r"\s+" + num + r"\s+" + num + r"\s+\d[\d.,]*\s*[KMBkmb]?\s*BP\b", t)
+        if m:
+            for key, val in zip(("evo", "icon", "fc", "mc", "cup", "sp"), m.groups()):
+                out[key] = store.parse_amount(val)
+                out[key + "_text"] = val
+            out["fc_src"] = "bot"
         try:
             colors = self.page.evaluate(self._GOLD_JS)
             if colors:
@@ -722,6 +832,18 @@ class Engine:
     _IN = re.compile(r"ĐĂNG\s*XUẤT|LOG\s*OUT", re.I)
     _OUT = re.compile(r"(?m)^\s*(ĐĂNG\s*NHẬP|LOG\s*IN)\s*$", re.I)
 
+    _BLOCK = re.compile(r"Access is temporarily restricted|detected unusual activity|Automated \(bot\) activity", re.I)
+
+    def _ev_blocked(self, page):
+        """Garena chặn tạm thời (nghi bot theo IP). Không lách: dừng và báo để chờ."""
+        try:
+            if self._BLOCK.search(self._ev_text(page)):
+                raise StepError("Garena đang chặn tạm thời trình duyệt/IP này (\"Access is temporarily restricted\"). Hãy DỪNG kiểm tra/đăng nhập tự động, đợi vài giờ, giảm 'Kiểm tra cùng lúc' xuống 1 rồi thử lại. App không lách chặn này.")
+        except StepError:
+            raise
+        except Exception:
+            pass
+
     def _ev_state(self, page, seconds=10):
         """'in' = đã đăng nhập (thấy ĐĂNG XUẤT), 'out' = chưa (thấy ĐĂNG NHẬP), None = chưa rõ. Trang chưa đăng nhập vẫn hiện FC: 0
         nên KHÔNG được dựa vào số FC để biết đã đăng nhập hay chưa."""
@@ -787,6 +909,7 @@ class Engine:
         end = time.time() + 30
         while time.time() < end and pwd is None:
             for pg in ctx.pages:
+                self._ev_blocked(pg)
                 for fr in pg.frames:
                     try:
                         loc = fr.locator("input[type=password]:visible")
@@ -817,6 +940,8 @@ class Engine:
             if self._IN.search(self._ev_text(page)):
                 self._ev_back(page, url)
                 return
+            for pg in ctx.pages:
+                self._ev_blocked(pg)
             texts = " ".join(self._ev_text(pg) for pg in ctx.pages)
             if re.search(r"sai (tên|tài khoản|mật khẩu)|không đúng|incorrect|invalid password", texts, re.I):
                 raise StepError("Garena báo sai tài khoản/mật khẩu")
@@ -946,6 +1071,7 @@ class Engine:
         try:
             page.goto(url, wait_until="domcontentloaded")
             self.sleep(3)
+            self._ev_blocked(page)
             st = self._ev_state(page, 10)
             if st != "in":
                 self.log("   trang sự kiện chưa đăng nhập -> đăng nhập Garena" if st == "out" else "   chưa rõ trạng thái đăng nhập, thử đăng nhập")
@@ -1400,6 +1526,14 @@ class Engine:
                         row["matches_played"] = resumed + self.run_glxh(left)
                     else:
                         self.log(f"   đã đá {resumed}/{n} -> đủ số trận, bỏ qua GLXH")
+            if mode != "info" and c.get("manage_claims", True):
+                step = "quan_ly"
+                try:
+                    self.log("   Quản lý: " + self.run_manage())
+                except Stopped:
+                    raise
+                except Exception as e:  # noqa
+                    self.log(f"   (bỏ qua Quản lý: {str(e)[:80]})")
             if mode != "info":
                 step = "su_kien"
                 row["event"] = self.run_events()
@@ -1411,7 +1545,7 @@ class Engine:
             row["status"] = "xong"
             step = "so_du_fc"
             try:
-                bal = self.read_event_balance(acc)
+                bal = self.read_event_balance(acc) if c.get("event_after_cycle") else None
                 if bal:
                     row["_profile"].update(bal)
                     self.log(f"   Số dư sự kiện: FC={bal.get('fc_text')}, MC={bal.get('mc_text', '?')}, điểm={bal.get('event_points', '?')}, lượt free={bal.get('free_turns', '?')}")

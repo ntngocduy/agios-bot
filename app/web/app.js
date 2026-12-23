@@ -90,7 +90,7 @@ function renderAccTable() {
     h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.pass, placeholder: r.has_pass ? "đã lưu (để trống = giữ)" : "mật khẩu", oninput: (e) => (r.pass = e.target.value) })),
     h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.c2, placeholder: r.has_c2 ? "đã lưu" : "C2", style: "min-width:80px;width:100px", oninput: (e) => (r.c2 = e.target.value) })),
     h("td", {}, h("input", { type: "password", autocomplete: "new-password", value: r.sso, placeholder: r.has_sso ? (r.use_sso ? "đã lưu (đang dùng)" : "đã lưu") : "sso_key (nếu cần)", title: "Dán sso_key khi Garena báo 'yêu cầu xác minh'. Để trống = giữ.", style: "min-width:110px;width:130px", oninput: (e) => (r.sso = e.target.value) }),
-      " ", h("button", { class: "btn ghost sm", type: "button", title: "Mở cửa sổ đăng nhập Garena để lấy sso_key cho acc này (bạn tự đăng nhập / xác minh)", onclick: () => getSso(r.user) }, "Lấy")),
+      " ", h("button", { class: "btn ghost sm", type: "button", title: "Mở account.garena.com bằng trình duyệt thường của bạn và hướng dẫn lấy sso_key", onclick: () => getSso(r.user) }, "Lấy ▸")),
     h("td", {}, h("input", { value: r.group, style: "width:110px", oninput: (e) => (r.group = e.target.value) })),
     h("td", {}, h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => (r.enabled = e.target.checked) })),
     h("td", {}, h("span", { class: "x", title: "Xóa dòng", onclick: () => { accRows.splice(i, 1); renderAccTable(); } }, "✕")),
@@ -410,8 +410,10 @@ async function loadTrack() {
       h("td", { class: "num", title: p.bp != null ? fmtInt(p.bp) : "" }, p.bp_text ? p.bp_text + " BP" : "—"),
       h("td", { class: "num", title: p.fc_text || "" }, fmtInt(p.fc)),
       h("td", { class: "num" }, fmtInt(p.mc)),
-      h("td", { class: "num" }, fmtInt(p.event_points)),
-      h("td", { class: "num" }, fmtInt(p.free_turns)),
+      h("td", { class: "num" }, fmtInt(p.cup)),
+      h("td", { class: "num" }, fmtInt(p.sp)),
+      h("td", { class: "num" }, fmtInt(p.evo)),
+      h("td", { class: "num" }, fmtInt(p.icon)),
       h("td", { class: "num" }, fmtInt(p.phieu)),
       h("td", {}, chip(ck && ck.status !== "chưa kiểm tra" ? "🔎 " + ck.status : (t ? t.status : ""))),
       h("td", { class: "small" }, p.updated || ""),
@@ -600,20 +602,42 @@ setInterval(pollHunt, 1500);
   $("#welOk").addEventListener("click", async () => { await api("/api/settings", { welcomed: true }); $("#welcome").classList.add("hidden"); showTab("settings"); });
 })();
 
-// ---------------------------------------------------------------- lấy sso_key
+// ---------------------------------------------------------------- lấy sso_key (bằng trình duyệt thường của bạn)
 async function getSso(user) {
-  if (!user || !user.trim()) return toast("Nhập tên acc và bấm Lưu danh sách trước.", true);
-  const r = await api("/api/sso/get", { user: user.trim() });
+  const r = await api("/api/sso/open", {});
   if (!r.ok) return toast(r.error || "Lỗi", true);
-  toast("Đang mở cửa sổ trình duyệt: hãy đăng nhập acc " + user + " ở đó.");
-  pollSso();
+  alert("Đã mở account.garena.com trong trình duyệt của bạn.\n\n1) Tự đăng nhập acc " + (user || "") + " ở đó (làm xác minh nếu có).\n2) Dùng tiện ích mà agios hướng dẫn (link 'Cài tiện ích này' trong khung đăng nhập sso_key của agios) để chép giá trị sso_key.\n3) Dán vào ô sso_key của acc này rồi bấm 'Lưu danh sách'.\n\nApp không tự đăng nhập bước này vì Garena chặn trình duyệt tự động.");
 }
-let ssoTimer = null;
-async function pollSso() {
-  clearTimeout(ssoTimer);
-  const r = await api("/api/sso/state"); if (!r || r.error) return;
-  const el = $("#ssoMsg");
-  el.textContent = r.msg ? (r.running ? "⏳ " : (r.ok ? "✅ " : "⚠ ")) + r.msg : "";
-  if (r.running) ssoTimer = setTimeout(pollSso, 1500);
-  else if (r.ok) loadAccounts();
+
+// ---------------------------------------------------------------- bình chọn Gala
+let galaBuilt = "";
+function galaChoices() { return [...document.querySelectorAll("#gGroups select")].map((x) => x.value); }
+async function pollGala() {
+  if (!$("#tab-event").classList.contains("active")) return;
+  const r = await api("/api/gala/state"); if (!r || r.error) return;
+  $("#gStop").classList.toggle("hidden", !r.running);
+  ["gScan", "gVoteAll", "gVoteSel"].forEach((id) => ($("#" + id).disabled = !!r.running));
+  const key = JSON.stringify(r.groups) + JSON.stringify(r.choices);
+  if (key !== galaBuilt && !r.running) {
+    galaBuilt = key;
+    const gs = r.groups.slice(0, 10);
+    $("#gGroups").replaceChildren(...gs.map((g, i) => {
+      const sel = h("select", {}, ...g.names.map((n) => h("option", { value: n }, n)));
+      const want = (r.choices || [])[i]; if (want && g.names.includes(want)) sel.value = want;
+      return h("div", { class: "field" }, h("label", {}, `${i + 1}. ${g.title || "Hạng mục " + (i + 1)}`), sel);
+    }));
+  }
+  $("#gLog").textContent = (r.log || []).join("\n");
+  const ok = Object.values(r.results || {}).filter((x) => x.status === "xong").length, bad = Object.values(r.results || {}).filter((x) => x.status !== "xong").length;
+  $("#gRes").textContent = Object.keys(r.results || {}).length ? `Đã bình chọn: ${ok} acc xong, ${bad} lỗi.` : "";
 }
+$("#gScan").addEventListener("click", async () => { const r = await api("/api/gala/scan", { user: $("#gUser").value.trim() }); toast(r.ok ? "Đang tải danh sách..." : r.error, !r.ok); pollGala(); });
+$("#gSave").addEventListener("click", async () => { await api("/api/gala/choices", { choices: galaChoices() }); toast("Đã lưu lựa chọn."); });
+async function galaVote(users) {
+  if (galaChoices().length) await api("/api/gala/choices", { choices: galaChoices() });
+  const r = await api("/api/gala/vote", { users }); toast(r.ok ? `Đang bình chọn cho ${r.total} acc...` : r.error, !r.ok); pollGala();
+}
+$("#gVoteAll").addEventListener("click", () => { if (confirm("Bình chọn bằng TẤT CẢ acc đang bật?")) galaVote([]); });
+$("#gVoteSel").addEventListener("click", () => { if (!SELECTED.size) return toast("Chưa tick acc nào ở tab Theo dõi.", true); galaVote([...SELECTED]); });
+$("#gStop").addEventListener("click", async () => { await api("/api/gala/stop", {}); toast("Đang dừng..."); });
+setInterval(pollGala, 1500);

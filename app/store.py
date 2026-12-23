@@ -62,6 +62,11 @@ DEFAULT_SETTINGS = {
     "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
     "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
     "sso_url": "https://account.garena.com/",   # trang để lấy sso_key
+    "manage_claims": True,       # sau GLXH: Nhận SVIP / Hộp thư / Điểm CLB ở Quản Lý Cầu Thủ
+    "manage_svip": True, "manage_mail": True, "manage_club": True,
+    "event_after_cycle": False,  # đọc FC/MC ở trang sự kiện chính thức sau mỗi acc (dễ bị Garena chặn): mặc định TẮT, FC/MC lấy từ thanh trên của bot
+    "gala_url": "https://gala.fconline.garena.vn/",
+    "gala_choices": [],          # 10 lựa chọn (mỗi hạng mục 1 đề cử)
     "welcomed": False,           # đã xem màn hình chào lần đầu
     "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
     "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
@@ -153,6 +158,9 @@ def save_settings(changes: dict) -> dict:
                     s[k] = secure.encrypt(str(v))
                 continue
             default = DEFAULT_SETTINGS[k]
+            if k == "gala_choices":
+                s[k] = [str(x).strip()[:80] for x in (v or [])][:10]
+                continue
             if isinstance(default, bool):
                 s[k] = bool(v)
             elif isinstance(default, int):
@@ -279,6 +287,10 @@ def import_accounts(text: str) -> dict:
             if not line or line.lower().startswith("garena_user"):
                 continue
             parts = [p.strip() for p in re.split(r"[|\t]" if ("|" in line or "\t" in line) else r"[,;]", line)]
+            if len(parts) == 2 and parts[0] in idx and len(parts[1]) >= 30:   # "user|sso_key": chỉ cập nhật sso_key
+                idx[parts[0]]["sso"] = secure.encrypt(parts[1])
+                updated += 1
+                continue
             if len(parts) < 3 or not parts[0]:
                 skipped += 1
                 continue
@@ -346,13 +358,14 @@ def save_switch_state(d: dict, idx: int = 0):
 
 
 # ------------------------------------------------------------------ hồ sơ acc (lv, tên, BP, FC, SVIP...)
-PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "free_turns", "fc_src", "phieu")
+PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "free_turns", "fc_src", "phieu",
+                  "evo", "icon", "cup", "sp")
 
 
 def get_profiles() -> dict:
     profs = _read_json(PROFILES_FILE, {})
     for p in profs.values():  # FC đọc nhầm ở bản cũ (không có nguồn "event") thì bỏ
-        if p.get("fc_src") != "event":
+        if p.get("fc_src") not in ("event", "bot"):
             for k in ("fc", "fc_text", "fc_updated"):
                 p.pop(k, None)
     return profs

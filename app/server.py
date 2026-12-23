@@ -1,5 +1,6 @@
 """Máy chủ web cục bộ (chỉ nghe ở 127.0.0.1) + API cho giao diện."""
 import json
+import random
 import mimetypes
 import os
 import sys
@@ -264,6 +265,9 @@ class CheckManager:
                     row = engine.run_fc_only(acc)
                 except eng._StoppedWithRow as sw:
                     row = sw.row
+                if "Garena đang chặn tạm thời" in (row.get("note") or ""):   # bị chặn: dừng cả đợt, đừng thử thêm
+                    self.stop_flag = True
+                    self.log("⛔ Garena chặn tạm thời: dừng toàn bộ kiểm tra để tránh bị chặn lâu hơn.")
                 prof = row.pop("_profile", None)
                 if prof:
                     store.update_profile(u, prof)
@@ -318,54 +322,124 @@ class Ctx:
     update_lock = threading.Lock()
 
 
-class SsoManager:
-    """Lấy sso_key: mở cửa sổ trình duyệt để người dùng đăng nhập acc, đọc cookie sso_key rồi lưu cho acc."""
+
+class GalaManager:
+    """Bình chọn Gala: quét danh sách hạng mục/đề cử bằng 1 acc, rồi bình chọn lần lượt cho các acc (nghỉ giữa các acc, dừng ngay nếu Garena chặn)."""
+    LIST = store.DATA / "gala_list.json"
+    RES = store.DATA / "gala_results.json"
 
     def __init__(self):
         self.lock = threading.RLock()
         self.running = False
-        self.user = ""
-        self.msg = ""
-        self.ok = None
+        self.stop_flag = False
+        self.lines = []
+        self.what = ""
+
+    def log(self, m):
+        with self.lock:
+            self.lines.append(f"[{datetime.now():%H:%M:%S}] {m}")
+            del self.lines[:-150]
 
     def get(self):
+        def rd(p, d):
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                return d
+        cfg = store.get_settings()
         with self.lock:
-            return {"running": self.running, "user": self.user, "msg": self.msg, "ok": self.ok}
+            return {"running": self.running, "what": self.what, "log": self.lines[-12:], "groups": rd(self.LIST, []),
+                    "choices": cfg.get("gala_choices") or [], "results": rd(self.RES, {})}
 
-    def start(self, user):
+    def stop(self):
         with self.lock:
-            if self.running:
-                return {"ok": False, "error": "Đang lấy sso_key cho " + self.user + ", hãy xong việc đó trước."}
-            acc = next((a for a in store.list_accounts(reveal=True) if a["user"] == user), None)
-            if not acc:
-                return {"ok": False, "error": "Không có acc này (bấm Lưu danh sách trước)."}
-            self.running, self.user, self.msg, self.ok = True, user, "Đang mở trình duyệt...", None
-            threading.Thread(target=self._run, args=(acc,), daemon=True).start()
+            self.stop_flag = True
         return {"ok": True}
 
-    def _say(self, m):
+    def _begin(self, what):
         with self.lock:
-            self.msg = m
+            if self.running:
+                return False
+            self.running, self.stop_flag, self.what = True, False, what
+            return True
 
-    def _run(self, acc):
-        cfg = store.get_settings()
-        engine = eng.Engine(cfg, self._say, lambda: False, 0)
+    def scan(self, user):
+        accs = [a for a in store.list_accounts(reveal=True) if a.get("pass") or a.get("sso")]
+        acc = next((a for a in accs if a["user"] == user), None) or (accs[0] if accs else None)
+        if not acc:
+            return {"ok": False, "error": "Chưa có acc nào có mật khẩu để đăng nhập Gala."}
+        if not self._begin("quét danh sách"):
+            return {"ok": False, "error": "Đang chạy việc khác."}
+        threading.Thread(target=self._scan, args=(acc,), daemon=True).start()
+        return {"ok": True}
+
+    def _scan(self, acc):
+        engine = eng.Engine(store.get_settings(), self.log, lambda: self.stop_flag, 0)
         try:
             engine.start(light=True)
-            key = engine.get_sso_key(acc, (cfg.get("sso_url") or "https://account.garena.com/").strip(), on_status=self._say)
-            store.set_sso(acc["user"], key, use=True)
-            with self.lock:
-                self.ok, self.msg = True, "Đã lấy và lưu sso_key cho " + acc["user"] + "."
+            self.log(f"Quét Gala bằng acc {acc['user']}...")
+            groups = engine.gala_scan(acc)
+            self.LIST.write_text(json.dumps(groups, ensure_ascii=False), encoding="utf-8")
+            self.log(f"Đọc được {len(groups)} hạng mục" + ("" if len(groups) >= 10 else " (ít hơn 10: trang có thể khác dự đoán, xem data\\debug\\gala_trang*)"))
         except Exception as e:  # noqa
-            with self.lock:
-                self.ok, self.msg = False, "Lỗi: " + str(e)[:200]
+            self.log(f"LỖI: {e}")
         finally:
             engine.close()
             with self.lock:
                 self.running = False
 
+    def vote(self, users):
+        cfg = store.get_settings()
+        choices = [str(c) for c in (cfg.get("gala_choices") or [])]
+        if len(choices) < 10 or any(not c.strip() for c in choices):
+            return {"ok": False, "error": "Hãy chọn đủ 10 hạng mục và bấm Lưu lựa chọn trước."}
+        accs = [a for a in store.list_accounts(reveal=True) if (not users or a["user"] in users) and a.get("enabled", True) and (a.get("pass") or a.get("sso"))]
+        if not accs:
+            return {"ok": False, "error": "Không có acc nào để bình chọn."}
+        if not self._begin("bình chọn"):
+            return {"ok": False, "error": "Đang chạy việc khác."}
+        threading.Thread(target=self._vote, args=(accs, choices), daemon=True).start()
+        return {"ok": True, "total": len(accs)}
 
-SSO = SsoManager()
+    def _vote(self, accs, choices):
+        engine = eng.Engine(store.get_settings(), self.log, lambda: self.stop_flag, 0)
+        try:
+            res = json.loads(self.RES.read_text(encoding="utf-8")) if self.RES.exists() else {}
+        except Exception:
+            res = {}
+        try:
+            engine.start(light=True)
+            for i, acc in enumerate(accs):
+                if self.stop_flag:
+                    break
+                u = acc["user"]
+                self.log(f"[{i + 1}/{len(accs)}] {u}: bình chọn...")
+                try:
+                    note = engine.gala_vote(acc, choices)
+                    res[u] = {"status": "xong", "note": note, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+                    self.log(f"   ✓ {note}")
+                except eng.Stopped:
+                    break
+                except Exception as e:  # noqa
+                    msg = str(e)[:200]
+                    res[u] = {"status": "lỗi", "note": msg, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+                    self.log(f"   ✗ {msg}")
+                    if "Garena đang chặn tạm thời" in msg:
+                        self.log("⛔ Garena chặn tạm thời: dừng toàn bộ để tránh bị chặn lâu hơn.")
+                        break
+                self.RES.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+                if i < len(accs) - 1 and not self.stop_flag:
+                    time.sleep(random.uniform(6, 12))   # nghỉ giữa các acc, không bấm dồn dập
+        except Exception as e:  # noqa
+            self.log(f"LỖI: {e}")
+        finally:
+            engine.close()
+            with self.lock:
+                self.running = False
+            self.log("Xong.")
+
+
+GALA = GalaManager()
 
 MANAGER = RunManager()
 CHECKER = CheckManager(MANAGER)
@@ -474,8 +548,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(store.list_accounts())
         if p == "/api/settings":
             return self._json(store.public_settings())
-        if p == "/api/sso/state":
-            return self._json(SSO.get())
+        if p == "/api/gala/state":
+            return self._json(GALA.get())
         if p == "/api/hunt/state":
             import hunter
             return self._json(hunter.HUNT.get())
@@ -532,8 +606,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(store.DATA)})
             except Exception as e:  # noqa
                 return self._json({"ok": False, "error": str(e)})
-        if p == "/api/sso/get":
-            return self._json(SSO.start(str(b.get("user", ""))))
+        if p == "/api/gala/scan":
+            return self._json(GALA.scan(str(b.get("user", ""))))
+        if p == "/api/gala/vote":
+            return self._json(GALA.vote(list(b.get("users") or [])))
+        if p == "/api/gala/stop":
+            return self._json(GALA.stop())
+        if p == "/api/gala/choices":
+            ch = [str(c)[:80] for c in (b.get("choices") or [])][:10]
+            store.save_settings({"gala_choices": ch})
+            return self._json({"ok": True})
+        if p == "/api/sso/open":   # mở trình duyệt THƯỜNG của bạn (không tự động hóa) để lấy sso_key
+            import webbrowser
+            url = (store.get_settings().get("sso_url") or "https://account.garena.com/").strip()
+            if not url.startswith("https://"):
+                return self._json({"ok": False, "error": "Link không hợp lệ"})
+            try:
+                webbrowser.open(url)
+            except Exception as e:  # noqa
+                return self._json({"ok": False, "error": str(e)})
+            return self._json({"ok": True, "url": url})
         if p == "/api/hunt/start":
             import hunter
             return self._json(hunter.HUNT.start())

@@ -133,7 +133,7 @@
           <pre id="chkLog" class="log" style="max-height:150px;min-height:60px"></pre></details>
         <div class="tbl-wrap">
           <table id="trkTbl">
-            <thead><tr><th style="width:28px"><input type="checkbox" id="selAll" title="Tick / bỏ tick tất cả"></th><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Điểm SK</th><th>Lượt free</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
+            <thead><tr><th style="width:28px"><input type="checkbox" id="selAll" title="Tick / bỏ tick tất cả"></th><th>Acc</th><th>Nhóm</th><th>Tên in-game</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Cúp</th><th>SP</th><th>EVO</th><th>ICON</th><th>Phiếu</th><th>Hôm nay</th><th>Cập nhật</th><th>Làm mới</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -203,6 +203,21 @@
           <span class="small" id="hStat"></span>
         </div>
         <pre class="log" id="hLog" style="max-height:110px;min-height:30px;margin-top:8px"></pre>
+      </div>
+      <div class="card" id="galaCard">
+        <h2>🗳️ Bình chọn Gala (10 hạng mục)</h2>
+        <p class="hint" style="margin-top:0">Bước 1: <b>Tải danh sách</b> (đăng nhập 1 acc để đọc các hạng mục và đề cử). Bước 2: chọn 1 đề cử cho mỗi hạng mục, <b>Lưu lựa chọn</b>. Bước 3: bấm bình chọn cho tất cả acc hoặc các acc đã tick ở tab Theo dõi. App nghỉ 6–12 giây giữa các acc và dừng ngay nếu Garena chặn.</p>
+        <div class="row gap wrap">
+          <div class="field" style="min-width:200px"><input id="gUser" placeholder="Acc để tải danh sách (trống = acc đầu)" autocomplete="off"></div>
+          <button class="btn" id="gScan" type="button">📥 Tải danh sách</button>
+          <button class="btn" id="gSave" type="button">💾 Lưu lựa chọn</button>
+          <button class="btn primary" id="gVoteAll" type="button">🗳 Bình chọn tất cả acc</button>
+          <button class="btn" id="gVoteSel" type="button">🗳 Bình chọn acc đã tick</button>
+          <button class="btn danger hidden" id="gStop" type="button">■ Dừng</button>
+        </div>
+        <div id="gGroups" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin-top:10px"></div>
+        <pre class="log" id="gLog" style="max-height:140px;min-height:30px;margin-top:8px"></pre>
+        <p class="hint" id="gRes"></p>
       </div>
     </section>
     <section id="tab-results" class="tab">

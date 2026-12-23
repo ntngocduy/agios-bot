@@ -83,7 +83,7 @@ def _send(cfg, url, title, desc, color, mention=False, fields=None):
     emb = {"title": _clip(title, 250), "description": _clip(desc, 3500), "color": color,
            "footer": {"text": "Agios Bot"}, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())}
     if fields:
-        emb["fields"] = fields[:10]
+        emb["fields"] = fields[:25]
     payload = {"username": "Agios Bot", "embeds": [emb], "allowed_mentions": {"parse": []}}
     uid = (cfg.get("discord_user_id") or "").strip()
     if mention and uid.isdigit():
@@ -117,6 +117,9 @@ def profile_fields(prof: dict):
         f.append({"name": "FC", "value": str(prof["fc_text"]), "inline": True})
     if prof.get("mc") is not None:
         f.append({"name": "MC", "value": _fmt_int(prof["mc"]), "inline": True})
+    for k, label in (("cup", "Cúp"), ("sp", "SP"), ("evo", "EVO"), ("icon", "ICON")):
+        if prof.get(k) is not None:
+            f.append({"name": label, "value": _fmt_int(prof[k]), "inline": True})
     if prof.get("event_points") is not None:
         f.append({"name": "Điểm SK", "value": _fmt_int(prof["event_points"]), "inline": True})
     if prof.get("free_turns") is not None:
