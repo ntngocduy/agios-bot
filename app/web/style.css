@@ -90,3 +90,5 @@ td select{width:86px;padding:5px 6px}td:not(.small){white-space:nowrap}td.small{
 @media(max-width:1100px){#tab-accounts .grid2{grid-template-columns:minmax(0,1fr)}.key-box{position:static}}
 main{min-width:0}
 td input.grp{width:110px}#bulk{align-items:center}
+#accTbl td input.grp{width:96px}#tab-accounts .grid2{grid-template-columns:minmax(0,2fr) minmax(270px,1fr)}@media(max-width:1200px){#tab-accounts .grid2{grid-template-columns:minmax(0,1fr)}.key-box{position:static}}
+#accTbl td input.grp{min-width:0;width:88px}#accTbl td{padding-left:8px;padding-right:8px}

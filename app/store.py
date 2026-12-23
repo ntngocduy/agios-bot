@@ -201,15 +201,25 @@ def _creds() -> list:
     return _read_json(CREDS_FILE, [])
 
 
+def _group_of(c: dict, accs: list, old: dict) -> str:
+    """Nhóm của một tài khoản: theo acc đang chạy, rồi nhóm đặt lúc nhập, rồi nhóm ở bản 5."""
+    a = next((a for a in accs if a.get("new") == c["user"] or (c.get("name") and a["name"] == c["name"])), {})
+    return a.get("group", c.get("group", old.get(c["user"], "")))
+
+
 def list_creds() -> list:
     with _lock:
-        gone = {a["name"] for a in _read_json(ACCOUNTS_FILE, []) if a.get("gone")}
-        return [{"user": c["user"], "bot": c["bot"], "name": c.get("name", ""), "gone": (c.get("name") or c["user"]) in gone, "key": bool(c.get("key")), "key_time": c.get("key_time", ""), "full": bool(c.get("pass") and c.get("c2"))} for c in _creds()]
+        accs = _read_json(ACCOUNTS_FILE, [])
+        old = {a.get("user"): a.get("group", "") for a in _read_json(OLD_ACCOUNTS, [])}
+        gone = {a["name"] for a in accs if a.get("gone")}
+        return [{"user": c["user"], "bot": c["bot"], "name": c.get("name", ""), "gone": (c.get("name") or c["user"]) in gone, "key": bool(c.get("key")),
+                 "group": _group_of(c, accs, old)} for c in _creds()]
 
 
-def import_creds(text: str, bot: int) -> dict:
+def import_creds(text: str, bot: int, group: str = "") -> dict:
     """bot: 0, 1, hoặc -1 = chia đều hai bot."""
     n = bad = 0
+    moved = set()
     with _lock:
         cur = _creds()
         by = {c["user"]: c for c in cur}
@@ -225,6 +235,9 @@ def import_creds(text: str, bot: int) -> dict:
                 c = by[p[0]] = {"user": p[0], "name": ""}
                 cur.append(c)
             c.update({"pass": secure.encrypt(p[1]), "c2": secure.encrypt(p[2]), "bot": bot if bot >= 0 else c.get("bot", n % 2)})
+            if group.strip():
+                c["group"] = group.strip()[:40]
+                moved.add(p[0])
             n += 1
         _write_json(CREDS_FILE, cur)
         fixed = {c.get("name") or c["user"] for c in cur if c.get("key") and any(c["user"] == re.split(r"[|\t\s]", l.strip())[0] for l in text.splitlines())}
@@ -232,6 +245,8 @@ def import_creds(text: str, bot: int) -> dict:
         for a in acc:                       # nhập lại mật khẩu cấp 2 đúng thì cho chạy lại với key đang có
             if a["name"] in fixed:
                 a["gone"] = False
+            if a.get("new") in moved or any(c["user"] in moved and c.get("name") == a["name"] for c in cur):
+                a["group"] = group.strip()[:40]
         _write_json(ACCOUNTS_FILE, acc)
     return {"ok": n > 0, "added": n, "bad": bad, "error": "" if n else "Không đọc được dòng nào. Mỗi dòng: tài khoản|mật khẩu|mật khẩu cấp 2 (4 số)"}
 
@@ -249,6 +264,13 @@ def edit_cred(user: str, ch: dict):
         if ch.get("remove"):
             cur = [c for c in cur if c["user"] != user]
         for c in cur:
+            if c["user"] == user and "group" in ch:
+                c["group"] = " ".join(str(ch["group"] or "").split())[:40]
+                acc = _read_json(ACCOUNTS_FILE, [])
+                for a in acc:
+                    if a["name"] == (c.get("name") or user):
+                        a["group"] = c["group"]
+                _write_json(ACCOUNTS_FILE, acc)
             if c["user"] == user and ch.get("bot") in (0, 1):
                 c["bot"] = ch["bot"]
                 acc = _read_json(ACCOUNTS_FILE, [])
@@ -276,7 +298,8 @@ def save_key(user: str, key: str) -> str:
         acc = _read_json(ACCOUNTS_FILE, [])
         a = next((a for a in acc if a["name"] == (c.get("name") or user)), None)
         if not a:
-            a = {"name": c.get("name") or user, "enabled": True, "matches": None, **({} if c.get("name") else {"new": user})}
+            old = {o.get("user"): o.get("group", "") for o in _read_json(OLD_ACCOUNTS, [])}
+            a = {"name": c.get("name") or user, "enabled": True, "matches": None, "group": _group_of(c, [], old), **({} if c.get("name") else {"new": user})}
             acc.append(a)
         a.update(bot=c["bot"], gone=False)
         _write_json(ACCOUNTS_FILE, acc)

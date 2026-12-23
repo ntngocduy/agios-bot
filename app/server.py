@@ -56,12 +56,18 @@ class Runner:
                 queues = {i: [] for i, _ in bots}
                 self.live = {}
             else:
-                have = {i for i, _ in bots}
+                have, lost = {i for i, _ in bots}, 0
                 for a in store.list_accounts():
-                    if (a["name"] in names if names else a["enabled"]) and not a.get("gone") and a["bot"] in have:
-                        queues.setdefault(a["bot"], []).append(a)
+                    if (a["name"] in names if names else a["enabled"]) and not a.get("gone"):
+                        if a["bot"] in have:
+                            queues.setdefault(a["bot"], []).append(a)
+                        else:
+                            lost += 1
+                miss = f"{lost} acc thuộc Bot 2 nhưng chưa nhập tài khoản agios cho Bot 2 (Cài đặt)." if lost else ""
                 if not queues:
-                    return {"ok": False, "error": "Chưa có acc nào để chạy. Bấm Quét acc đã lưu trước."}
+                    return {"ok": False, "error": miss or "Không có acc nào chạy được: các acc đã chọn cần lấy lại key ở mục Tài khoản."}
+                if miss:
+                    self.log("Bỏ qua " + miss)
                 self.live = {a["name"]: {"status": "chờ", "note": ""} for q in queues.values() for a in q}
             self.running, self.stop_flag, self.job, self.t0, self.fail = True, False, job, time.time(), ""
             threading.Thread(target=self._all, args=(job, cfg, [(i, b, queues[i]) for i, b in bots if i in queues]), daemon=True).start()
@@ -290,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             job = b.get("job")
             return self._json(RUN.start(job, set(b.get("names") or [])) if job in ("full", "quick", "scan") else {"ok": False, "error": "Sai lệnh"})
         if p == "/api/cred/import":
-            return self._json(store.import_creds(str(b.get("text", "")), b.get("bot") if b.get("bot") in (0, 1) else -1))
+            return self._json(store.import_creds(str(b.get("text", "")), b.get("bot") if b.get("bot") in (0, 1) else -1, str(b.get("group") or "")))
         if p == "/api/cred/edit":
             store.edit_cred(str(b.get("user", "")), b)
             return self._json({"ok": True})
