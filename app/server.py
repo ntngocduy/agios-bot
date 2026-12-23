@@ -20,7 +20,7 @@ import store
 import updater
 
 WEB = Path(__file__).resolve().parent / "web"
-LABEL = {"full": "GLXH + nhận quà", "quick": "chỉ nhận quà và quay"}
+LABEL = {"full": "GLXH + quay", "quick": "chỉ quay"}
 LINKS = {"agios": "https://agios.top/", "gala": "https://gala.fconline.garena.vn/", "guide": "https://agios.top/huong-dan#sso-key"}
 
 

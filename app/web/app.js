@@ -14,7 +14,7 @@ function draw(){
   $("ver").textContent="Bản "+S.version;
   const done=Object.values(S.live).filter(v=>/^xong/.test(v.status)).length,tot=Object.keys(S.live).length;
   $("ttl").textContent=S.running?(S.job==="scan"?"Đang quét acc đã lưu":`Đang chạy, xong ${done}/${tot} acc`):A.length?`Sẵn sàng chạy ${on.length} acc`:"Thêm acc để bắt đầu";
-  $("sub").textContent=S.running?"Đừng dùng cửa sổ trình duyệt mà app đang mở.":"Mỗi acc: đọc tài nguyên, nhận lượt, quay, nhận quà, đá GLXH rồi quay lần nữa.";
+  $("sub").textContent=S.running?"Đừng dùng cửa sổ trình duyệt mà app đang mở.":"Mỗi acc: quay sự kiện, đá GLXH, quay lần nữa, mở BP và Star Point, ghi tài nguyên.";
   $("start").textContent=S.running?"Dừng":"Bắt đầu";$("start").className="gold"+(S.running?" stop":"");$("start").disabled=!S.running&&!on.length;
   $("job").disabled=$("scan").disabled=S.running;
   $("sDone").textContent=A.filter(a=>/^xong/.test((S.today[a.name]||{}).status||"")).length+" / "+A.length;
@@ -60,7 +60,7 @@ $("add").onclick=()=>{$("dlg").showModal();creds()};$("x1").onclick=()=>$("dlg")
 document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>api("/api/open",{what:b.dataset.open}));
 document.querySelectorAll("[data-dl]").forEach(b=>b.onclick=async()=>{const r=await fetch(b.dataset.dl,{headers:{"X-Token":TOKEN}}),a=el("a");a.href=URL.createObjectURL(await r.blob());a.download=b.dataset.n;a.click()});
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x===b));for(const i of["main","ev","set"])$(i).hidden=i!==b.dataset.t});
-const F=["switch_minutes","matches","browser","discord_mode","update_repo"],C=["gift_svip","gift_mail","gift_club","headless","discord_enabled","auto_check_updates"];
+const F=["switch_minutes","matches","browser","discord_mode","update_repo","codes"],C=["gift_svip","gift_mail","gift_club","open_bp","open_sp","predict","headless","discord_enabled","auto_check_updates"];
 async function load(){const s=await api("/api/settings");if(s.error)return;F.forEach(k=>$(k).value=s[k]);C.forEach(k=>$(k).checked=s[k]);$("u1").value=s.agios_user;const b=s.extra_bots[0]||{};$("u2").value=b.user||"";
   const ph=x=>x?"Đã lưu, để trống là giữ nguyên":"Mật khẩu";$("p1").placeholder=ph(s.agios_pass_set);$("p2").placeholder=ph(b.pass_set);$("p1").value=$("p2").value="";$("discord_webhook").value="";$("discord_webhook").placeholder=s.discord_webhook_set?"Đã lưu, để trống là giữ nguyên":"https://discord.com/api/webhooks/...";
   if(S)S.def=s.matches;last="";if(!s.welcomed&&!$("wel").open)$("wel").showModal()}

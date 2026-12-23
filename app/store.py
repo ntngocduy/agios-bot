@@ -48,11 +48,16 @@ DEFAULT_SETTINGS = {
     "minutes_per_match": 20,
     "poll_seconds": 10,
     "switch_minutes": 5,          # agios: VIP 5 phút, thường 30 phút giữa 2 lần đổi acc
-    "gift_svip": True,
-    "gift_mail": True,
-    "gift_club": True,
+    "gift_svip": False,
+    "gift_mail": False,
+    "gift_club": False,
+    "open_bp": True,             # Mở BP / Mở Star Point trong kho vật phẩm
+    "open_sp": True,
+    "predict": False,             # dự đoán nhanh các trận đang mở
+    "codes": "",                  # code FC Online, cách nhau bằng dấu cách hoặc xuống dòng
     "browser": "msedge",
     "headless": False,
+    "plan63": True,
     "welcomed": False,
     "update_repo": "ntngocduy/agios-bot",
     "update_api_base": "https://api.github.com",
@@ -82,7 +87,11 @@ def _write_json(path: Path, obj):
 def get_settings(decrypt=True) -> dict:
     with _lock:
         s = dict(DEFAULT_SETTINGS)
-        s.update(_read_json(SETTINGS_FILE, {}))
+        saved = _read_json(SETTINGS_FILE, {})
+        if saved and not saved.get("plan63"):      # lên bản 6.3: vòng chạy rút gọn, một lần duy nhất
+            saved.update(gift_svip=False, gift_mail=False, gift_club=False, open_bp=True, open_sp=True, predict=False, plan63=True)
+            _write_json(SETTINGS_FILE, saved)
+        s.update(saved)
         if decrypt:
             for k in SECRET_KEYS:
                 s[k] = secure.decrypt(s.get(k, ""))
@@ -361,6 +370,19 @@ def load_switch(idx: int) -> dict:
 
 def save_switch(idx: int, name: str, t: float):
     _write_json(DATA / f"switch_{idx + 1}.json", {"name": name, "t": t})
+
+
+# ------------------------------------------------------------------ code đã nhập
+def codes_todo(name: str, text: str) -> list:
+    done = _read_json(DATA / "codes.json", {})
+    return [c for c in dict.fromkeys(re.findall(r"[A-Za-z0-9]{6,30}", text or "")) if name not in done.get(c, [])]
+
+
+def code_done(name: str, code: str):
+    with _lock:
+        d = _read_json(DATA / "codes.json", {})
+        d.setdefault(code, []).append(name)
+        _write_json(DATA / "codes.json", d)
 
 
 # ------------------------------------------------------------------ tài nguyên + quỹ JP

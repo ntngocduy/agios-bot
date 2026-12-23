@@ -1,4 +1,4 @@
-"""Điều khiển trang agios.top (giao diện 12/2026). Mỗi acc: chọn trong "Acc đã lưu" -> tài nguyên -> nhận + quay -> quà -> GLXH -> nhận + quay -> tài nguyên.
+"""Điều khiển trang agios.top (giao diện 12/2026). Mỗi acc: chọn trong "Acc đã lưu" -> nhận + quay -> GLXH -> nhận + quay -> mở BP, Star Point -> ghi tài nguyên.
 App KHÔNG tự đăng nhập Garena: người dùng đăng nhập bằng trình duyệt thường rồi lưu sso_key vào app; app dùng key + mật khẩu cấp 2 trên agios."""
 import re
 import time
@@ -16,22 +16,6 @@ class Stopped(Exception):
 
 class StepError(Exception):
     pass
-
-
-def parse_saved(rows):
-    """[chữ của từng dòng] -> [{name, level, last}]. Dòng gồm tên HLV, cấp độ, lần dùng gần nhất."""
-    out = []
-    for t in rows:
-        parts = [x.strip() for x in re.split(r"[\n\t·|]+", t) if x.strip()]
-        if not parts:
-            continue
-        joined = " ".join(parts)
-        m = re.search(r"\b(?:LV|Lv|Level|Cấp)\.?\s*(\d+)", joined)
-        name = re.split(r"\s+(?:LV|Lv|Level|Cấp)\.?\s*\d+", parts[0])[0].strip()
-        if name and name not in [o["name"] for o in out]:
-            last = next((p for p in parts[1:] if re.search(r"trước|vừa|hôm|\d{1,2}:\d{2}|\d+/\d+", p)), "")
-            out.append({"name": name, "level": int(m.group(1)) if m else None, "last": last})
-    return out
 
 
 def parse_jp(text, now=None):
@@ -216,54 +200,45 @@ class Bot:
         return m.group(1).strip().split("\n")[-1] if m else ""
 
     def dialog(self):
-        box = self.page.locator("[role=dialog], dialog, form, div").filter(has_text=re.compile("Đăng Nhập Tài Khoản Garena", re.I)).filter(
-            has=self.page.locator("button"))
-        return self.seen(self.page.locator("[role=dialog], dialog").filter(has_text=re.compile("Đăng Nhập Tài Khoản Garena", re.I))) or (
-            box.last if box.count() and box.last.is_visible() else None)
+        """Khung đăng nhập là một <form> có thanh tab 'Chọn cách đăng nhập sso_key' (tiêu đề nằm NGOÀI form, không có role=dialog)."""
+        return self.seen(self.page.locator('form:has([role=tablist][aria-label*="sso_key"]), form:has(input[placeholder*="sso_key"])'))
 
-    def open_saved(self):
-        """Mở khung đăng nhập, sang tab 'Acc đã lưu'. Trả về khung."""
+    def open_form(self, tab):
+        """Mở khung đăng nhập và chuyển sang tab. Trả về form, hoặc None nếu không có tab đó."""
         d = self.dialog()
         if not d:
-            b = self.wait(lambda: self.btn("Đăng nhập Garena") or self.btn("Đăng nhập acc") or self.btn("Đăng nhập", exact=True), 15)
+            b = self.wait(lambda: self.btn("Đăng nhập Garena"), 15)
             if not b:
                 self.dump("khong_thay_nut_dang_nhap")
-                raise StepError("không thấy nút đăng nhập Garena trên agios")
+                raise StepError("không thấy nút Đăng nhập Garena trên agios")
             b.click()
-            d = self.wait(self.dialog, 10)
+            d = self.wait(self.dialog, 12)
         if not d:
             self.dump("khong_thay_khung_dang_nhap")
-            raise StepError("không thấy khung đăng nhập Garena")
-        tab = self.btn("Acc đã lưu", d)
-        if not tab:
-            return None
-        tab.click()
-        self.sleep(1)
+            raise StepError("bấm Đăng nhập Garena nhưng khung đăng nhập không hiện")
+        t = self.seen(d.locator("[role=tab]").filter(has_text=tab))
+        if not t:
+            return None if tab == "Acc đã lưu" else d
+        t.click()
+        self.sleep(0.8)
         return self.dialog()
 
-    _ROWS = r"""(box) => {
-      const vis = e => { const r = e.getBoundingClientRect(); return r.width > 40 && r.height > 14 };
-      const skip = /^(\s*)(Acc đã lưu|\+?\s*Dán sso_key|Đăng nhập|Ghi nhớ|Đóng|Hủy)/i;
-      const lv = /(LV|Lv|Level|Cấp)\.?\s*\d+/;
-      let el = [...box.querySelectorAll('li, button, [role=button], [role=option], [role=listitem], [role=radio], div')]
-        .filter(e => vis(e) && lv.test(e.innerText || '') && !skip.test(e.innerText) && (e.innerText.match(/(LV|Lv|Level|Cấp)\.?\s*\d+/g) || []).length === 1);
-      el = el.filter(e => !el.some(o => o !== e && o.contains(e)));      // lấy khối lớn nhất chứa đúng 1 acc = 1 dòng
-      document.querySelectorAll('[data-acc-row]').forEach(e => e.removeAttribute('data-acc-row'));
-      return el.map((e, i) => { e.setAttribute('data-acc-row', i); return e.innerText });
-    }"""
-
-    def rows(self, box):
-        return self.wait(lambda: box.evaluate(self._ROWS), 6) or []
-
-    def close_dialog(self):
-        self.page.keyboard.press("Escape")
-        self.sleep(0.5)
-        d = self.dialog()
-        if d:
-            x = self.seen(d.locator('button[aria-label*="Đóng"], button[title*="Đóng"]'))
-            if x:
-                x.click()
-                self.sleep(0.5)
+    def saved(self):
+        """[(tên HLV, cấp, dòng)] trong tab Acc đã lưu. Tên lấy từ nút 'Xóa <tên> khỏi danh sách' nên luôn đúng."""
+        d = self.open_form("Acc đã lưu")
+        if not d:
+            return []
+        self.wait(lambda: d.locator("[role=option]").count(), 8)
+        out, rows = [], d.locator("[role=option]")
+        for i in range(rows.count()):
+            r = rows.nth(i)
+            for k in range(r.locator("button").count()):
+                x = r.locator("button").nth(k)
+                m = re.match(r"\s*Xóa (.+) khỏi danh sách", x.get_attribute("aria-label") or x.get_attribute("title") or "")
+                if m:
+                    lv = re.search(r"LV\s*(\d+)", r.inner_text())
+                    out.append((m[1].strip(), int(lv[1]) if lv else None, r))
+        return out
 
     def session_ready(self):
         """Chờ trang nạp xong: đang có acc hoặc đang hiện nút đăng nhập."""
@@ -272,22 +247,18 @@ class Bot:
         return self.who()
 
     def scan(self):
-        """Đọc danh sách Acc đã lưu của bot này. Acc đang ở trong bot được đọc thẳng, phần còn lại cần đăng xuất tạm."""
+        """Đọc danh sách Acc đã lưu của bot này (acc đang ở trong bot phải đăng xuất tạm rồi vào lại)."""
         cur = self.session_ready()
         if cur and self.playing():
             raise StepError(f"{cur} đang đá trận, chờ xong rồi quét lại")
-        if cur:
-            self.logout()
-        box = self.open_saved()
-        rows = self.rows(box) if box else []
-        self.dump("acc_da_luu")
-        out = parse_saved(rows)
-        if cur and any(o["name"] == cur for o in out):      # trả acc cũ về chỗ
-            self.pick(cur, box)
-        else:
-            self.close_dialog()
-            if cur:
-                self.log(f"{cur} đã được đăng xuất khi quét và không có trong Acc đã lưu")
+        self.logout()
+        out = [{"name": n, "level": lv} for n, lv, _ in self.saved()]
+        if not out:
+            self.dump("acc_da_luu")
+        if any(o["name"] == cur for o in out):
+            self.pick(cur)
+        elif cur:
+            self.log(f"{cur} đã được đăng xuất khi quét và không có trong Acc đã lưu")
         return out
 
     def logout(self):
@@ -303,44 +274,41 @@ class Bot:
         self.sleep(1.5)
 
     def _notice(self):
-        """Chữ báo lỗi / giới hạn đang hiện trong khung đăng nhập và các dòng thông báo."""
+        """Chữ đang hiện trong cả khung đăng nhập (kể cả ngoài form) và các dòng thông báo."""
         try:
             d = self.dialog()
-            return (d.inner_text() if d else "") + "\n" + " ".join(self.page.locator("[role=alert], [role=status]").all_inner_texts())
+            return (d.locator("xpath=..").inner_text() if d else "") + "\n" + " ".join(
+                self.page.locator("[role=alert], [role=status], [class*=toast]").all_inner_texts())
         except Stopped:
             raise
         except Exception:
             return ""
 
-    def pick(self, name, box):
-        """Vào acc bằng một dòng trong 'Acc đã lưu'."""
-        rows = self.rows(box)
-        names = [(parse_saved([r]) or [{"name": ""}])[0]["name"] for r in rows]
-        if name not in names:
-            raise StepError("acc không còn trong Acc đã lưu của agios: bấm Thêm acc để lấy key")
+    def _submit(self, d, mark, must):
+        b = self.seen(d.locator("button[type=submit]"))
+        if not b or must not in b.inner_text() or not b.is_enabled():
+            self.dump("nut_dang_nhap")
+            raise StepError(f"nút đăng nhập của agios chưa sẵn sàng ({b.inner_text().strip()[:60] if b else 'không thấy'})")
+        mark()
+        b.click()
 
+    def pick(self, name):
+        """Vào acc bằng một dòng trong 'Acc đã lưu': chọn dòng, rồi bấm 'Đăng nhập · <tên>'."""
         def press(mark):
-            self.rows(self.dialog() or self.open_saved())
-            i = [(parse_saved([r]) or [{"name": ""}])[0]["name"] for r in self.rows(self.dialog())].index(name)
-            row = self.page.locator(f'[data-acc-row="{i}"]')
-            mark()
-            (self.seen(row.locator("button, [role=button]").filter(has_text=name)) or row).click(position={"x": 24, "y": 12})
-        return self._enter(press, name, True)
+            row = next((r for n, _, r in self.saved() if n == name), None)
+            if not row:
+                raise StepError("acc không có trong Acc đã lưu của agios: bấm Thêm acc để lấy key")
+            row.locator("button").first.click()
+            self.sleep(0.6)
+            self._submit(self.dialog(), mark, name)
+        return self._enter(press, name)
 
     def use_key(self, cred, name=None):
         """Vào acc bằng sso_key đã lưu + mật khẩu cấp 2 (tab 'Dán sso_key mới')."""
         def press(mark):
-            d = self.dialog()
-            if not d:
-                self.open_saved()
-                d = self.dialog()
-            tab = self.btn("Dán sso_key mới", d)
-            if tab:
-                tab.click()
-                self.sleep(0.8)
-                d = self.dialog()
-            key = self.seen(d.locator('input[placeholder*="sso_key"], textarea[placeholder*="sso_key"]'))
-            c2 = self.seen(d.locator('input[placeholder*="chữ số"]'))
+            d = self.open_form("Dán sso_key mới")
+            key = self.wait(lambda: self.seen(d.locator('input[placeholder="Dán sso_key"]')), 6)
+            c2 = self.seen(d.locator('input[placeholder="4 chữ số"]'))
             if not key or not c2:
                 self.dump("khung_sso_key")
                 raise StepError("khung Dán sso_key của agios đã đổi, không thấy ô để điền")
@@ -349,20 +317,17 @@ class Bot:
             box = d.locator("input[type=checkbox]")
             if box.count() and not box.first.is_checked():
                 box.first.check(force=True)
-            b = self.seen(d.locator("button").filter(has_text=re.compile(r"Đăng nhập bằng sso_key", re.I)))
-            if not b:
-                raise StepError("không thấy nút Đăng nhập bằng sso_key")
-            mark()
-            b.click()
-        return self._enter(press, name, False)
+            self.sleep(0.5)
+            self._submit(d, mark, "sso_key")
+        return self._enter(press, name)
 
-    def _enter(self, press, name, saved):
+    def _enter(self, press, name):
         """Bấm đăng nhập rồi chờ vào acc. Chỉ thử lại khi agios bắt chờ đổi acc; sai C2 hay hỏng key thì dừng ngay, không thử lại."""
         for _ in range(4):
             seen = {}
             press(lambda: seen.update(old=self._notice(), t=time.time()))     # chốt chữ đang hiện NGAY trước khi bấm
             old, stamp = seen["old"], seen["t"]
-            pushed, end, rate, t = False, time.time() + 75, None, ""
+            end, rate, t = time.time() + 90, None, ""
             while time.time() < end:
                 who = self.who()
                 if who:
@@ -370,7 +335,7 @@ class Bot:
                         raise StepError(f"agios mở acc {who} thay vì {name}")
                     store.save_switch(self.idx, who, stamp)
                     return who
-                d, t = self.dialog(), self._notice()
+                t = self._notice()
                 if t == old and time.time() - stamp < 20:      # dòng báo cũ còn sót lại từ lần bấm trước
                     t = ""
                 rate = RATE.search(t)
@@ -380,15 +345,10 @@ class Bot:
                     raise StepError("agios báo sai mật khẩu cấp 2: sửa lại ở Thêm acc trước khi chạy tiếp")
                 if re.search(r"sso_key[^\n]{0,40}(hết hạn|không dùng được|không hợp lệ|không đúng|sai)", t, re.I):
                     raise StepError("sso_key đã hết hạn hoặc không dùng được: bấm Thêm acc để lấy key mới")
-                if saved and d and not pushed and time.time() - stamp > 4:     # chọn dòng xong còn phải bấm nút Đăng nhập
-                    b = self.btn("Đăng nhập", d, exact=True) or self.btn("Đăng nhập acc", d)
-                    if b and b.is_enabled():
-                        b.click()
-                    pushed = True
                 self.sleep(0.5)
             if not rate:
                 self.dump("dang_nhap")
-                raise StepError("bấm đăng nhập nhưng không vào được acc" + (": " + " ".join(t.split())[-150:] if t.strip() and not saved else ""))
+                raise StepError("bấm đăng nhập nhưng không vào được acc" + (": " + " ".join(t.split())[-150:] if t.strip() else ""))
             m = re.search(r"(?:đợi|chờ|còn)\D{0,12}(\d+)\s*phút", t, re.I)
             self.hold((int(m.group(1)) if m else int(rate.group(1))) * 60 + 15, "agios giới hạn đổi acc")
         raise StepError("agios vẫn giới hạn đổi acc")
@@ -411,11 +371,8 @@ class Bot:
             if not cred:
                 raise StepError("chưa có sso_key hoặc mật khẩu cấp 2: bấm Thêm acc")
             return self.use_key(cred)
-        box = self.open_saved()
         try:
-            if not box:
-                raise StepError("agios chưa lưu acc nào: bấm Thêm acc để lấy key")
-            return self.pick(name, box)
+            return self.pick(name)
         except StepError as e:
             if not cred or "Thêm acc" not in str(e) or "cấp 2" in str(e):
                 raise
@@ -501,7 +458,7 @@ class Bot:
 
     def gifts(self):
         done = []
-        want = [(k, t) for k, t in (("gift_svip", "Nhận SVIP"), ("gift_mail", "Nhận Hộp Thư"), ("gift_club", "Nhận Điểm CLB")) if self.cfg.get(k)]
+        want = [(k, t) for k, t in (("gift_svip", "Nhận SVIP"), ("gift_mail", "Nhận Hộp Thư"), ("gift_club", "Nhận Điểm CLB"), ("open_bp", "Mở BP"), ("open_sp", "Mở Star Point")) if self.cfg.get(k)]
         if not want:
             return done
         self.nav("Quản lý cầu thủ")
@@ -517,8 +474,51 @@ class Bot:
                 ok.click()
             self.wait(lambda: (lambda x: x and x.is_enabled())(self.btn(t)), 90, 1)
             self.sleep(1)
-            done.append(t.replace("Nhận ", ""))
+            done.append(t)
         return done
+
+    def predict(self):
+        """Dự đoán nhanh mọi trận đang mở. Trả về chữ kết quả."""
+        self.nav("Sự kiện")
+        self.click("Sự kiện", self.page.locator('[role=tablist][aria-label="Sự kiện"]'), exact=True)
+        b = self.wait(lambda: self.btn("Dự đoán", self.page.locator("main"), exact=True), 8)
+        if not b:
+            return "không có trận để dự đoán"
+        b.click()
+        box = self.wait(lambda: self.titled("Dự đoán trận đấu"), 10)
+        if not box:
+            raise StepError("khung dự đoán không hiện")
+        self.sleep(1.5)
+        if "Đã dự đoán hết" in box.inner_text():
+            return "đã dự đoán hết từ trước"
+        q = self.seen(box.locator("button").filter(has_text=re.compile("Dự đoán nhanh", re.I)))
+        if not q or not q.is_enabled():
+            raise StepError("không thấy nút Dự đoán nhanh")
+        q.click()
+        return "đã dự đoán hết" if self.wait(lambda: "Đã dự đoán hết" in self.titled("Dự đoán trận đấu").inner_text(), 90, 1) else "đã bấm dự đoán nhanh"
+
+    def codes(self, name):
+        """Nhập các code acc này chưa nhập. Mỗi code mỗi acc một lần."""
+        todo = store.codes_todo(name, self.cfg.get("codes", ""))
+        if not todo:
+            return []
+        self.nav("Sự kiện")
+        self.click("Nhập code", self.page.locator('[role=tablist][aria-label="Sự kiện"]'), exact=True)
+        out, main = [], self.page.locator("main").first
+        for c in todo:
+            box = self.wait(lambda: self.seen(main.locator('input[placeholder="Nhập code của bạn"]')), 10)
+            if not box:
+                raise StepError("không thấy ô nhập code")
+            box.fill(c)
+            before = main.inner_text().split("\n")
+            self.click("Nhận quà", main, exact=True)
+            self.sleep(2)
+            self.wait(lambda: self.btn("Nhận quà", main, exact=True), 30)
+            self.sleep(1)
+            new = [x.strip() for x in main.inner_text().split("\n") if x.strip() and x not in before]
+            store.code_done(name, c)
+            out.append(c + (": " + " ".join(new)[:100] if new else ""))
+        return out
 
     def jackpot(self):
         self.nav("Sự kiện")
@@ -603,17 +603,23 @@ class Bot:
                 on_name(real)
                 self.log(f"{name} là HLV {real}")
                 name = row["acc"] = real
-            soft("tài nguyên", res)
             soft("sự kiện", spin)                 # có sự kiện bắt nhận nhiệm vụ TRƯỚC khi đá
-            tell("Nhận quà")
-            got = soft("nhận quà", self.gifts)
-            if got:
-                self.log(f"{name}: đã nhận {', '.join(got)}")
+            if self.cfg.get("codes"):
+                done = soft("nhập code", lambda: self.codes(name))
+                if done:
+                    self.log(f"{name}: code {'; '.join(done)}")
+            if self.cfg.get("predict"):
+                tell("Dự đoán trận")
+                self.log(f"{name}: {soft('dự đoán', self.predict) or 'dự đoán bị lỗi'}")
             if n > already:
                 step = "GLXH"
                 tell(f"Đá {already}/{n}")
                 row["matches_played"] = already + self.glxh(n - already, lambda k: tell(f"Đá {already + k}/{n}"))
                 soft("sự kiện", spin)
+            tell("Mở quà")
+            got = soft("mở quà", self.gifts)      # sau lượt quay cuối để mở được cả quà vừa trúng
+            if got:
+                self.log(f"{name}: {', '.join(got)}")
             soft("quỹ JP", lambda: on_jp(self.jackpot()))
             soft("tài nguyên", res)
             short = n and row["matches_played"] < n
