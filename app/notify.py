@@ -135,7 +135,7 @@ def account_done(row: dict, cfg=None, profile=None):
         return
     cfg, url = c
     mode = cfg.get("discord_mode", "each")
-    ok = row.get("status") == "xong"
+    ok = str(row.get("status", "")).startswith("xong")
     if mode == "summary" or (mode == "errors" and ok):
         return
     parts = []
@@ -154,7 +154,7 @@ def run_summary(live: dict, mode_label: str, seconds: float, cfg=None, crashed: 
     if not c:
         return
     cfg, url = c
-    ok = [u for u, v in live.items() if v["status"] == "xong"]
+    ok = [u for u, v in live.items() if v["status"].startswith("xong")]
     skipped = [u for u, v in live.items() if v["status"] in ("chưa chạy", "chờ")]
     bad = [(u, v) for u, v in live.items() if u not in ok and u not in skipped]
     mins = int(seconds // 60)

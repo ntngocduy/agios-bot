@@ -27,10 +27,11 @@ def data_dir() -> Path:
 
 DATA = data_dir()
 SETTINGS_FILE = DATA / "settings.json"
-ACCOUNTS_FILE = DATA / "accounts.json"
+ACCOUNTS_FILE = DATA / "saved_accounts.json"   # danh sách Acc đã lưu của agios (không có mật khẩu)
 RESULTS_FILE = DATA / "results.csv"
 SWITCH_FILE = DATA / "switch_state.json"
-PROFILES_FILE = DATA / "profiles.json"
+PROFILES_FILE = DATA / "resources.json"
+JP_FILE = DATA / "jackpot.json"
 PROFILE_DIR = DATA / "profile"
 DEBUG_DIR = DATA / "debug"
 
@@ -42,47 +43,25 @@ DEFAULT_SETTINGS = {
     "base_url": "https://agios.top/",
     "agios_user": "",
     "agios_pass": "",
-    "matches_min": 5,
-    "matches_max": 8,
+    "extra_bots": [],
+    "matches": 5,                 # số trận chung (acc có số riêng thì dùng số riêng)
     "minutes_per_match": 20,
-    "poll_seconds": 15,
-    "pause_between_accounts": [5, 15],
-    "garena_switch_seconds": 305,
-    "rate_limit_wait_seconds": 310,
-    "browser": "msedge",          # msedge | chrome | chromium
+    "poll_seconds": 10,
+    "switch_minutes": 5,          # agios: VIP 5 phút, thường 30 phút giữa 2 lần đổi acc
+    "gift_svip": True,
+    "gift_mail": True,
+    "gift_club": True,
+    "browser": "msedge",
     "headless": False,
-    "default_mode": "full",       # full | gifts
-    "update_repo": "ntngocduy/agios-bot",            # dạng  chu-so-huu/ten-kho
+    "welcomed": False,
+    "update_repo": "ntngocduy/agios-bot",
     "update_api_base": "https://api.github.com",
     "github_token": "",
     "auto_check_updates": True,
     "discord_enabled": False,
     "discord_webhook": "",
-    "discord_mode": "each",       # each | errors | summary
-    "discord_user_id": "",        # ID Discord để được @ khi có lỗi (tùy chọn)
-    "event_share": True,          # bấm SHARE MISSION để nhận lượt chơi miễn phí khi kiểm tra
-    "sso_url": "https://account.garena.com/",   # trang để lấy sso_key
-    "manage_claims": True,       # sau GLXH: Nhận SVIP / Hộp thư / Điểm CLB ở Quản Lý Cầu Thủ
-    "manage_svip": True, "manage_mail": True, "manage_club": True,
-    "event_after_cycle": False,  # đọc FC/MC ở trang sự kiện chính thức sau mỗi acc (dễ bị Garena chặn): mặc định TẮT, FC/MC lấy từ thanh trên của bot
-    "gala_url": "https://gala.fconline.garena.vn/",
-    "gala_choices": [],          # 10 lựa chọn (mỗi hạng mục 1 đề cử)
-    "welcomed": False,           # đã xem màn hình chào lần đầu
-    "jp_auto": True,             # tự theo dõi quỹ JP khi mở app
-    "jp_user": "",               # acc đăng nhập để xem (trống = không đăng nhập)
-    "jp_interval": 1,
-    "jp_hunt_acc": "",           # acc dùng để săn JP (bắt buộc)
-    "jp_hunt_btn": r"CHƠI.*FC|QUAY.*FC|miễn phí",   # mẫu chữ của nút quay (có ghi giá FC)
-    "jp_hunt_start": 12000,      # chỉ quay khi quỹ >= số này
-    "jp_hunt_budget": 1000,      # tối đa FC được dùng trong 1 phiên săn
-    "jp_hunt_reserve": 0,        # luôn giữ lại tối thiểu bấy nhiêu FC
-    "jp_hunt_delay": 2,          # giây nghỉ giữa các lượt
-    "jp_hunt_max_spins": 50,
-    "jp_hunt_free": True,        # dùng lượt miễn phí khi quỹ vào vùng
-    "jp_hunt_live": False,       # False = thử nghiệm, không bấm
-    "check_workers": 3,           # số acc kiểm tra FC/MC cùng lúc
-    "event_url": "",              # trang sự kiện có ô FC/MC (đọc số dư ở cuối mỗi acc)
-    "extra_bots": [],             # các tài khoản bot agios thêm: [{"user":..., "pass": <mã hóa>}]
+    "discord_mode": "each",
+    "discord_user_id": "",
 }
 
 
@@ -158,9 +137,6 @@ def save_settings(changes: dict) -> dict:
                     s[k] = secure.encrypt(str(v))
                 continue
             default = DEFAULT_SETTINGS[k]
-            if k == "gala_choices":
-                s[k] = [str(x).strip()[:80] for x in (v or [])][:10]
-                continue
             if isinstance(default, bool):
                 s[k] = bool(v)
             elif isinstance(default, int):
@@ -169,148 +145,51 @@ def save_settings(changes: dict) -> dict:
                 s[k] = [max(0, int(x)) for x in v][:2]
             else:
                 s[k] = str(v).strip()
-        if s["matches_min"] > s["matches_max"]:
-            s["matches_min"], s["matches_max"] = s["matches_max"], s["matches_min"]
+        s["matches"] = min(99, max(1, s["matches"]))
         _write_json(SETTINGS_FILE, s)
     return public_settings()
 
 
-# ------------------------------------------------------------------ tài khoản
-def _load_accounts() -> list:
-    return _read_json(ACCOUNTS_FILE, [])
-
-
-def list_accounts(reveal=False) -> list:
+# ------------------------------------------------------------------ acc (đọc từ "Acc đã lưu" của agios)
+def list_accounts() -> list:
     with _lock:
-        out = []
-        profs = get_profiles()
-        for a in _load_accounts():
-            item = {"user": a["user"], "group": a.get("group", ""), "enabled": a.get("enabled", True),
-                    "profile": profs.get(a["user"], {}), "matches": a.get("matches") or None}
-            if reveal:
-                item["pass"] = secure.decrypt(a.get("pass", ""))
-                item["c2"] = secure.decrypt(a.get("c2", ""))
-                item["sso"] = secure.decrypt(a.get("sso", ""))
-                item["use_sso"] = bool(a.get("use_sso"))
-            else:
-                item["has_sso"] = bool(a.get("sso"))
-                item["use_sso"] = bool(a.get("use_sso"))
-                item["has_pass"] = bool(a.get("pass"))
-                item["has_c2"] = bool(a.get("c2"))
-            out.append(item)
-        return out
+        res = _read_json(PROFILES_FILE, {})
+        return [dict(a, res=res.get(a["name"], {})) for a in _read_json(ACCOUNTS_FILE, [])]
 
 
-def save_accounts(items: list) -> list:
-    """Ghi đè cả danh sách. Mật khẩu để trống = giữ mật khẩu cũ của acc cùng tên."""
+def merge_scan(idx: int, found: list):
+    """Cập nhật acc của bot idx theo danh sách vừa quét; giữ số trận / bật tắt. Acc không còn trong agios thì đánh dấu."""
     with _lock:
-        old = {a["user"]: a for a in _load_accounts()}
-        new, seen = [], set()
-        for i, it in enumerate(items):
-            user = str(it.get("user", "")).strip()
-            if not user or user in seen:
-                continue
-            seen.add(user)
-            prev = old.get(user, {})
-            pw = str(it.get("pass", "") or "")
-            c2 = str(it.get("c2", "") or "")
-            sso = str(it.get("sso", "") or "").strip()
-            clear_sso = bool(it.get("clear_sso"))
-            new.append({
-                "user": user,
-                "pass": secure.encrypt(pw) if pw else prev.get("pass", ""),
-                "c2": secure.encrypt(c2) if c2 else prev.get("c2", ""),
-                **({"sso": secure.encrypt(sso)} if sso else ({"sso": prev["sso"]} if prev.get("sso") and not clear_sso else {})),
-                **({"use_sso": True} if prev.get("use_sso") and not clear_sso else {}),
-                "group": str(it.get("group") or f"Đợt {i // 10 + 1}").strip(),
-                "enabled": bool(it.get("enabled", True)),
-                **({"matches": prev["matches"]} if prev.get("matches") else {}),
-            })
-        _write_json(ACCOUNTS_FILE, new)
-    return list_accounts()
-
-
-def set_matches(user: str, n):
-    """Đặt số trận GLXH riêng cho 1 acc (rỗng/0 = dùng số trận chung hoặc ngẫu nhiên)."""
-    with _lock:
-        cur = _load_accounts()
+        cur = _read_json(ACCOUNTS_FILE, [])
+        by = {a["name"]: a for a in cur}
+        names = {f["name"] for f in found}
         for a in cur:
-            if a["user"] == user:
-                try:
-                    n = int(str(n).strip() or 0)
-                except ValueError:
-                    raise ValueError("Số trận phải là số nguyên")
-                if n > 0:
-                    a["matches"] = min(n, 99)
-                else:
-                    a.pop("matches", None)
-                _write_json(ACCOUNTS_FILE, cur)
-                return a.get("matches")
-        raise ValueError("Không có acc này")
-
-
-def set_sso(user: str, key: str, use: bool = True):
-    with _lock:
-        cur = _load_accounts()
-        for a in cur:
-            if a["user"] == user:
-                a["sso"] = secure.encrypt(key)
-                if use:
-                    a["use_sso"] = True
-                _write_json(ACCOUNTS_FILE, cur)
-                return True
-    return False
-
-
-def set_use_sso(user: str, on: bool = True):
-    """Nhớ acc này bị Garena yêu cầu xác minh -> lần sau đăng nhập thẳng bằng sso_key."""
-    with _lock:
-        cur = _load_accounts()
-        for a in cur:
-            if a["user"] == user:
-                if on:
-                    a["use_sso"] = True
-                else:
-                    a.pop("use_sso", None)
-                _write_json(ACCOUNTS_FILE, cur)
-                return
-
-
-def import_accounts(text: str) -> dict:
-    """Nhận dòng dạng  user|mật khẩu|C2  hoặc  user|mật khẩu|C2|sso_key  (cách nhau bằng | hoặc tab; dấu phẩy/chấm phẩy nếu dòng không có |)."""
-    added = updated = skipped = 0
-    with _lock:
-        cur = _load_accounts()
-        idx = {a["user"]: a for a in cur}
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.lower().startswith("garena_user"):
-                continue
-            parts = [p.strip() for p in re.split(r"[|\t]" if ("|" in line or "\t" in line) else r"[,;]", line)]
-            if len(parts) == 2 and parts[0] in idx and len(parts[1]) >= 30:   # "user|sso_key": chỉ cập nhật sso_key
-                idx[parts[0]]["sso"] = secure.encrypt(parts[1])
-                updated += 1
-                continue
-            if len(parts) < 3 or not parts[0]:
-                skipped += 1
-                continue
-            user, pw, c2 = parts[0], parts[1], parts[2]
-            sso = parts[3] if len(parts) > 3 else ""
-            if user in idx:
-                idx[user]["pass"] = secure.encrypt(pw)
-                idx[user]["c2"] = secure.encrypt(c2)
-                if sso:
-                    idx[user]["sso"] = secure.encrypt(sso)
-                updated += 1
-            else:
-                a = {"user": user, "pass": secure.encrypt(pw), "c2": secure.encrypt(c2),
-                     **({"sso": secure.encrypt(sso)} if sso else {}),
-                     "group": f"Đợt {len(cur) // 10 + 1}", "enabled": True}
+            if a["bot"] == idx:
+                a["gone"] = a["name"] not in names
+        for f in found:
+            a = by.get(f["name"])
+            if not a:
+                a = {"name": f["name"], "enabled": True, "matches": None}
                 cur.append(a)
-                idx[user] = a
-                added += 1
+            a.update(bot=idx, gone=False)
+            if f.get("level"):
+                a["level"] = f["level"]
         _write_json(ACCOUNTS_FILE, cur)
-    return {"added": added, "updated": updated, "skipped": skipped}
+
+
+def edit_account(name: str, ch: dict):
+    with _lock:
+        cur = _read_json(ACCOUNTS_FILE, [])
+        if ch.get("remove"):
+            cur = [a for a in cur if a["name"] != name]
+        for a in cur:
+            if a["name"] == name or name == "*":
+                if "enabled" in ch:
+                    a["enabled"] = bool(ch["enabled"])
+                if "matches" in ch:
+                    n = str(ch["matches"] or "").strip()
+                    a["matches"] = min(99, int(n)) if n.isdigit() and int(n) > 0 else None
+        _write_json(ACCOUNTS_FILE, cur)
 
 
 # ------------------------------------------------------------------ kết quả
@@ -344,33 +223,15 @@ def today_status() -> dict:
 
 
 # ------------------------------------------------------------------ giới hạn đổi acc
-def _switch_file(idx: int = 0) -> Path:
-    return SWITCH_FILE if idx == 0 else DATA / f"switch_state_{idx + 1}.json"
+def load_switch(idx: int) -> dict:
+    return _read_json(DATA / f"switch_{idx + 1}.json", {})
 
 
-def load_switch_state(idx: int = 0) -> dict:
-    return _read_json(_switch_file(idx), {})
+def save_switch(idx: int, name: str, t: float):
+    _write_json(DATA / f"switch_{idx + 1}.json", {"name": name, "t": t})
 
 
-def save_switch_state(d: dict, idx: int = 0):
-    with _lock:
-        _write_json(_switch_file(idx), d)
-
-
-# ------------------------------------------------------------------ hồ sơ acc (lv, tên, BP, FC, SVIP...)
-PROFILE_FIELDS = ("name", "level", "svip", "bp", "bp_text", "fc", "fc_text", "mc", "mc_text", "event_points", "free_turns", "fc_src", "phieu",
-                  "evo", "icon", "cup", "sp")
-
-
-def get_profiles() -> dict:
-    profs = _read_json(PROFILES_FILE, {})
-    for p in profs.values():  # FC đọc nhầm ở bản cũ (không có nguồn "event") thì bỏ
-        if p.get("fc_src") not in ("event", "bot"):
-            for k in ("fc", "fc_text", "fc_updated"):
-                p.pop(k, None)
-    return profs
-
-
+# ------------------------------------------------------------------ tài nguyên + quỹ JP
 def parse_amount(text):
     """'66.948M' -> 66948000 ; '1,234,567' -> 1234567 ; '12.5K' -> 12500. Không hiểu thì trả None."""
     t = str(text or "").strip().upper().replace(" ", "")
@@ -391,43 +252,27 @@ def parse_amount(text):
     return int(digits) if digits.isdigit() else None
 
 
-def update_profile(user: str, data: dict):
-    """Ghi đè từng trường có giá trị (trường None/rỗng thì giữ giá trị cũ)."""
+def save_resources(name: str, r: dict):
     with _lock:
-        profs = get_profiles()
-        p = profs.get(user, {})
-        for k in PROFILE_FIELDS:
-            v = data.get(k)
-            if v is None or v == "":
-                continue
-            p[k] = v
-        p["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-        if data.get("fc") is not None:
-            p["fc_updated"] = p["updated"]
-        profs[user] = p
-        _write_json(PROFILES_FILE, profs)
-        return p
+        d = _read_json(PROFILES_FILE, {})
+        d[name] = dict(d.get(name, {}), **{k: v for k, v in r.items() if v is not None}, name=name, updated=datetime.now().strftime("%H:%M %d/%m"))
+        _write_json(PROFILES_FILE, d)
+        return d[name]
 
 
-def set_profile_manual(user: str, fc=None, level=None):
-    """Người dùng tự sửa FC / cấp trên giao diện."""
+def get_resources() -> dict:
+    return _read_json(PROFILES_FILE, {})
+
+
+def save_jp(d: dict):
+    """Gộp lịch sử nổ (không trùng), giữ số liệu mới nhất."""
     with _lock:
-        profs = get_profiles()
-        p = profs.get(user, {})
-        if fc is not None:
-            if str(fc).strip() == "":
-                p.pop("fc", None); p.pop("fc_text", None)
-            else:
-                n = parse_amount(fc)
-                if n is None:
-                    raise ValueError("FC phải là số (ví dụ 1234567 hoặc 1.2M)")
-                p["fc"], p["fc_text"] = n, str(fc).strip()
-                p["fc_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-        if level is not None:
-            if str(level).strip() == "":
-                p.pop("level", None)
-            else:
-                p["level"] = int(str(level).strip())
-        profs[user] = p
-        _write_json(PROFILES_FILE, profs)
-        return p
+        old = _read_json(JP_FILE, {})
+        wins = {(w["time"], w["winner"]): w for w in old.get("wins", [])}
+        wins.update({(w["time"], w["winner"]): w for w in d.get("wins", [])})
+        keep = d if d.get("pool") else old
+        _write_json(JP_FILE, dict(keep, wins=sorted(wins.values(), key=lambda w: w["time"], reverse=True)[:20000]))
+
+
+def get_jp() -> dict:
+    return _read_json(JP_FILE, {"wins": []})
