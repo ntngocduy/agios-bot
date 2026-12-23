@@ -163,7 +163,10 @@ def save_settings(changes: dict) -> dict:
 def list_accounts() -> list:
     with _lock:
         res = _read_json(PROFILES_FILE, {})
-        return [dict(a, res=res.get(a["name"], {})) for a in _read_json(ACCOUNTS_FILE, [])]
+        old = {a.get("user"): a.get("group", "") for a in _read_json(OLD_ACCOUNTS, [])}      # nhóm đã đặt ở bản 5
+        user = {c["name"]: c["user"] for c in _creds() if c.get("name")}
+        return [dict(a, res=res.get(a["name"], {}), group=a.get("group", old.get(a.get("new") or user.get(a["name"]), "")))
+                for a in _read_json(ACCOUNTS_FILE, [])]
 
 
 def merge_scan(idx: int, found: list):
@@ -318,19 +321,35 @@ def mark_gone(name: str):
         _write_json(ACCOUNTS_FILE, acc)
 
 
-def edit_account(name: str, ch: dict):
+def edit_account(name, ch: dict):
+    """name: một tên, danh sách tên, hoặc '*' = tất cả."""
     with _lock:
         cur = _read_json(ACCOUNTS_FILE, [])
+        pick = {a["name"] for a in cur} if name == "*" else set(name if isinstance(name, list) else [name])
         if ch.get("remove"):
-            cur = [a for a in cur if a["name"] != name]
+            cur = [a for a in cur if a["name"] not in pick]
         for a in cur:
-            if a["name"] == name or name == "*":
-                if "enabled" in ch:
-                    a["enabled"] = bool(ch["enabled"])
-                if "matches" in ch:
-                    n = str(ch["matches"] or "").strip()
-                    a["matches"] = min(99, int(n)) if n.isdigit() and int(n) > 0 else None
+            if a["name"] not in pick:
+                continue
+            if "enabled" in ch:
+                a["enabled"] = bool(ch["enabled"])
+            if "group" in ch:
+                a["group"] = " ".join(str(ch["group"] or "").split())[:40]
+            if "matches" in ch:
+                n = str(ch["matches"] or "").strip()
+                a["matches"] = min(99, int(n)) if n.isdigit() and int(n) > 0 else None
         _write_json(ACCOUNTS_FILE, cur)
+        if ch.get("bot") in (0, 1):       # chuyển bot: chỉ acc có key trong app, vì bot kia không nhớ sẵn acc này
+            creds, moved = _creds(), 0
+            for a in cur:
+                c = next((c for c in creds if c["user"] == a.get("new") or (c.get("name") and c["name"] == a["name"])), None)
+                if a["name"] in pick and c and c.get("key"):
+                    a["bot"] = c["bot"] = ch["bot"]
+                    moved += 1
+            _write_json(CREDS_FILE, creds)
+            _write_json(ACCOUNTS_FILE, cur)
+            return moved
+        return len(pick)
 
 
 # ------------------------------------------------------------------ kết quả

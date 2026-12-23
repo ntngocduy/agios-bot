@@ -279,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._csv("ket-qua.csv", store.RESULT_FIELDS, [[r.get(k, "") for k in store.RESULT_FIELDS] for r in store.read_results(20000)])
         if p == "/api/accounts.csv":
             k = ["level", "svip", "svip_until", "bp", "fc", "mc", "cup", "sp", "evo", "icon", "phieu", "ncl", "tbv", "updated"]
-            return self._csv("acc.csv", ["acc", "bot"] + k, [[a["name"], a["bot"] + 1] + [a["res"].get(x, "") for x in k] for a in store.list_accounts()])
+            return self._csv("acc.csv", ["acc", "nhom", "bot"] + k, [[a["name"], a["group"], a["bot"] + 1] + [a["res"].get(x, "") for x in k] for a in store.list_accounts()])
         if p == "/api/jp.csv":
             return self._csv("lich-su-no-jp.csv", ["thoi_gian", "muc_no_fc", "nguoi_trung", "cach_truoc"],
                              [[w["time"], w["level"], w["winner"], w["gap"]] for w in store.get_jp().get("wins", [])])
@@ -311,8 +311,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/stop":
             return self._json(RUN.stop())
         if p == "/api/account":
-            store.edit_account(str(b.get("name", "")), b)
-            return self._json({"ok": True})
+            if RUN.running and "bot" in b:
+                return self._json({"ok": False, "error": "Hãy dừng app trước khi chuyển bot."})
+            who = b.get("names") if isinstance(b.get("names"), list) else str(b.get("name", ""))
+            return self._json({"ok": True, "n": store.edit_account(who, b)})
         if p == "/api/settings":
             return self._json({"ok": True, "settings": store.save_settings(b)})
         if p == "/api/open":

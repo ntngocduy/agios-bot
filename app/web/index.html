@@ -19,7 +19,7 @@
 <section id="tab-run" class="tab active"><h1>Chạy acc</h1>
   <div class="card"><div class="row wrap gap">
     <div class="field"><label>Chế độ</label><div class="seg" id="modeSeg"><button data-mode="full" class="active">Đầy đủ: GLXH + quay</button><button data-mode="quick">Chỉ quay</button></div></div>
-    <div class="field"><label for="groupSel">Nhóm acc</label><select id="groupSel"><option value="">Tất cả acc đang bật</option><option value="0">Acc của Bot 1</option><option value="1">Acc của Bot 2</option><option value="tick">Acc đã tick ở Theo dõi</option></select></div>
+    <div class="field"><label for="groupSel">Nhóm acc</label><select id="groupSel"><option value="">Tất cả acc đang bật</option></select></div>
     <div class="field" id="matchesField"><label for="matchesInp">Số trận mỗi acc</label><input id="matchesInp" type="number" min="1" max="99"></div>
     <div class="field grow right"><button id="startBtn" class="btn primary big">▶ Bắt đầu</button><button id="stopBtn" class="btn danger big hidden">■ Dừng</button></div></div>
     <p class="hint" id="runHint"></p><div class="progress"><div id="bar"></div></div>
@@ -37,10 +37,11 @@
   <dialog id="importDlg"><h2>Nhập hàng loạt</h2><p class="hint">Mỗi dòng một acc: <code>tài khoản|mật khẩu|mật khẩu cấp 2</code>. Dán thẳng từ Excel được.</p><textarea id="importText" rows="10" aria-label="Danh sách acc" placeholder="acc01|matkhau|1234"></textarea><div class="row gap right" style="margin-top:12px"><button class="btn ghost" id="importCancel">Hủy</button><button class="btn primary" id="importOk">Nhập</button></div></dialog></section>
 
 <section id="tab-track" class="tab"><h1>Theo dõi acc</h1>
-  <div class="card"><div class="row gap wrap" style="margin-bottom:12px"><button class="btn primary" id="tickRun">▶ Quay và cập nhật acc đã tick (<span id="selN">0</span>)</button><button class="btn" id="accCsv">Xuất Excel</button></div>
+  <div class="card"><div class="row gap wrap" style="margin-bottom:12px"><button class="btn primary" id="tickRun">▶ Quay và cập nhật acc đã tick (<span id="selN">0</span>)</button><button class="btn" id="accCsv">Xuất Excel</button><span class="grow"></span><div class="field"><label for="trkGroup">Xem nhóm</label><select id="trkGroup"></select></div></div>
+    <div class="row gap wrap note" id="bulk"><span>Với <b id="bulkN">0</b> acc đã tick:</span><input id="bulkG" list="groups" style="width:180px" aria-label="Tên nhóm" placeholder="Tên nhóm"><button class="btn sm" id="bulkSet">Đổi nhóm</button><button class="btn sm" data-bot="0">Chuyển sang Bot 1</button><button class="btn sm" data-bot="1">Chuyển sang Bot 2</button></div><datalist id="groups"></datalist>
     <div class="stats"><div class="stat"><small>Đã xong hôm nay</small><b id="stDone">0</b></div><div class="stat"><small>Còn lại</small><b id="stLeft">0</b></div><div class="stat"><small>Tổng FC</small><b id="stFc">0</b></div><div class="stat"><small>Tổng MC</small><b id="stMc">0</b></div><div class="stat"><small>Tổng BP</small><b id="stBp">0</b></div><div class="stat"><small>Acc SVIP</small><b id="stSvip">0</b></div></div>
     <p class="hint">App tự ghi bảng này ở cuối vòng chạy của mỗi acc, đọc từ agios.</p>
-    <div class="tbl-wrap" style="max-height:640px"><table id="trkTbl"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Tick tất cả"></th><th>Tên in-game</th><th>Bot</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Cúp</th><th>SP</th><th>EVO</th><th>ICON</th><th>Phiếu</th><th>NCL/TBV</th><th>Hôm nay</th><th>Cập nhật</th></tr></thead><tbody></tbody></table></div></div></section>
+    <div class="tbl-wrap" style="max-height:640px"><table id="trkTbl"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Tick tất cả"></th><th>Tên in-game</th><th>Nhóm</th><th>Bot</th><th>LV</th><th>SVIP</th><th>BP</th><th>FC</th><th>MC</th><th>Cúp</th><th>SP</th><th>EVO</th><th>ICON</th><th>Phiếu</th><th>NCL/TBV</th><th>Hôm nay</th><th>Cập nhật</th></tr></thead><tbody></tbody></table></div></div></section>
 
 <section id="tab-event" class="tab"><h1>Sự kiện</h1>
   <div class="card"><div class="row between wrap gap"><h2>Quỹ JP</h2><button class="btn" id="jpCsv">Xuất lịch sử nổ</button></div>
