@@ -107,7 +107,20 @@ class Bot:
     def titled(self, prefix):
         return self.seen(self.page.locator(f'[title^="{prefix}"], [aria-label^="{prefix}"]'))
 
+    def wake(self):
+        """Để lâu agios tự tắt bot và che màn hình bằng hộp 'Bot đang tắt'. Bấm bật lại thì nó vào đúng acc cũ."""
+        b = self.btn("Bật lại bot", exact=True)
+        if not b:
+            return False
+        self.log("agios đã tắt bot vì để lâu, bật lại")
+        b.click()
+        self.wait(lambda: not self.btn("Bật lại bot", exact=True), 20)
+        self.sleep(3)
+        self.wait(lambda: self.who() or self.btn("Đăng nhập Garena"), 30)
+        return True
+
     def nav(self, name):
+        self.wake()
         root = self.page.locator('nav[aria-label="Chức năng bot"]')
         if not root.count():
             root = None
@@ -146,8 +159,8 @@ class Bot:
         self.enter()
 
     def _dialog(self, d):
-        # chỉ đồng ý hộp hỏi khi đăng xuất / nhận quà; câu hỏi nào nói tới việc tốn tiền, bán, xóa thì từ chối
-        bad = re.search(r"\bbán\b|xóa|\bxả\b|tốn|trừ\s+\d|hoàn tác", d.message, re.I)
+        # Câu hỏi đăng xuất của agios có chữ "xóa phiên" nhưng là an toàn: acc vẫn nằm trong Acc đã lưu. Các câu khác nói tới bán, xóa, tốn tiền thì từ chối.
+        bad = not d.message.startswith("Đăng xuất acc khỏi bot") and re.search(r"\bbán\b|xóa|\bxả\b|tốn|trừ\s+\d|hoàn tác", d.message, re.I)
         try:
             d.dismiss() if bad else d.accept()
         except Exception:
@@ -242,6 +255,8 @@ class Bot:
 
     def session_ready(self):
         """Chờ trang nạp xong: đang có acc hoặc đang hiện nút đăng nhập."""
+        self.sleep(1)
+        self.wake()
         self.wait(lambda: self.who() or self.dialog() or (not self.titled("Đăng xuất acc Garena") and self.btn("Đăng nhập")), 25)
         self.sleep(1.5)
         return self.who()
@@ -262,15 +277,19 @@ class Bot:
         return out
 
     def logout(self):
+        self.wake()
         if not self.who():
             return
+        old = self._notice()
         self.titled("Đăng xuất acc Garena").click()
         self.sleep(1)
         b = self.seen(self.page.locator("[role=dialog] button, [role=alertdialog] button").filter(has_text=re.compile(r"^\s*(Đăng xuất|Xác nhận|Đồng ý)\s*$", re.I)))
         if b:
             b.click()
         if not self.wait(lambda: not self.titled("Đăng xuất acc Garena"), 30):
-            raise StepError("bấm Đăng xuất nhưng acc vẫn còn trong bot (bot có thể đang chạy việc khác)")
+            said = " ".join(x for x in self._notice().split("\n") if x.strip() and x not in old)[:150]
+            self.dump("dang_xuat")
+            raise StepError("bấm Đăng xuất nhưng acc vẫn còn trong bot" + (f": {said}" if said else ". Có thể tài khoản agios này đang chạy việc khác (GLXH, nâng cấp, mua phôi)"))
         self.sleep(1.5)
 
     def _notice(self):
@@ -297,7 +316,7 @@ class Bot:
         def press(mark):
             row = next((r for n, _, r in self.saved() if n == name), None)
             if not row:
-                raise StepError("acc không có trong Acc đã lưu của agios: bấm Thêm acc để lấy key")
+                raise StepError("acc không có trong Acc đã lưu của agios: vào mục Tài khoản để lấy key")
             row.locator("button").first.click()
             self.sleep(0.6)
             self._submit(self.dialog(), mark, name)
@@ -342,9 +361,9 @@ class Bot:
                 if rate:
                     break
                 if re.search(r"(sai|không đúng)[^\n]{0,30}(C2|cấp 2)|(C2|cấp 2)[^\n]{0,30}(sai|không đúng)", t, re.I):
-                    raise StepError("agios báo sai mật khẩu cấp 2: sửa lại ở Thêm acc trước khi chạy tiếp")
+                    raise StepError("agios báo sai mật khẩu cấp 2: sửa lại ở mục Tài khoản trước khi chạy tiếp")
                 if re.search(r"sso_key[^\n]{0,40}(hết hạn|không dùng được|không hợp lệ|không đúng|sai)", t, re.I):
-                    raise StepError("sso_key đã hết hạn hoặc không dùng được: bấm Thêm acc để lấy key mới")
+                    raise StepError("sso_key đã hết hạn hoặc không dùng được: vào mục Tài khoản để lấy key mới")
                 self.sleep(0.5)
             if not rate:
                 self.dump("dang_nhap")
@@ -369,12 +388,12 @@ class Bot:
             self.hold(left, "Chưa tới giờ được đổi acc")
         if acc.get("new"):
             if not cred:
-                raise StepError("chưa có sso_key hoặc mật khẩu cấp 2: bấm Thêm acc")
+                raise StepError("chưa có sso_key hoặc mật khẩu cấp 2: vào mục Tài khoản")
             return self.use_key(cred)
         try:
             return self.pick(name)
         except StepError as e:
-            if not cred or "Thêm acc" not in str(e) or "cấp 2" in str(e):
+            if not cred or "mục Tài khoản" not in str(e) or "cấp 2" in str(e):
                 raise
             self.log(f"{name}: dùng sso_key đã lưu trong app")
             return self.use_key(cred, name)
@@ -542,6 +561,8 @@ class Bot:
     def watch(self, target, tell):
         end, calm, last = time.time() + max(target, 1) * int(self.cfg["minutes_per_match"]) * 60, 0, -1
         while time.time() < end:
+            if self.wake():
+                self.nav("Auto GLXH")
             t = self.text()
             m = re.search(r"Bot đã dừng do lỗi[\s\S]*?Bot đã dừng\s*\n\s*(.+)", t)
             if "Bot đã dừng do lỗi" in t:
@@ -628,7 +649,7 @@ class Bot:
             row["status"] = "đã dừng"
         except Exception as e:  # noqa
             self.dump(f"{step}_{name}")
-            row["status"] = "cần đăng nhập lại" if "Thêm acc" in str(e) else f"lỗi {step}"
+            row["status"] = "cần đăng nhập lại" if "mục Tài khoản" in str(e) else f"lỗi {step}"
             notes.insert(0, str(e)[:250])
             self.log(f"{name}: lỗi {step}, {e}")
             try:                                  # đã vào được acc thì vẫn cập nhật tài nguyên lần cuối

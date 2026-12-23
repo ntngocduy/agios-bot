@@ -275,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(store.public_settings())
         if p == "/api/results":
             return self._json(store.read_results(200))
+        if p == "/api/results.csv":
+            return self._csv("ket-qua.csv", store.RESULT_FIELDS, [[r.get(k, "") for k in store.RESULT_FIELDS] for r in store.read_results(20000)])
         if p == "/api/accounts.csv":
             k = ["level", "svip", "svip_until", "bp", "fc", "mc", "cup", "sp", "evo", "icon", "phieu", "ncl", "tbv", "updated"]
             return self._csv("acc.csv", ["acc", "bot"] + k, [[a["name"], a["bot"] + 1] + [a["res"].get(x, "") for x in k] for a in store.list_accounts()])
