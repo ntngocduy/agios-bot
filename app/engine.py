@@ -1,5 +1,5 @@
 """Điều khiển trang agios.top (giao diện 12/2026). Mỗi acc: chọn trong "Acc đã lưu" -> tài nguyên -> nhận + quay -> quà -> GLXH -> nhận + quay -> tài nguyên.
-App KHÔNG gõ mật khẩu Garena và không giữ sso_key: người dùng thêm acc bằng trình duyệt thường, agios tự nhớ acc."""
+App KHÔNG tự đăng nhập Garena: người dùng đăng nhập bằng trình duyệt thường rồi lưu sso_key vào app; app dùng key + mật khẩu cấp 2 trên agios."""
 import re
 import time
 from datetime import datetime, timedelta
@@ -313,64 +313,114 @@ class Bot:
             return ""
 
     def pick(self, name, box):
+        """Vào acc bằng một dòng trong 'Acc đã lưu'."""
         rows = self.rows(box)
         names = [(parse_saved([r]) or [{"name": ""}])[0]["name"] for r in rows]
         if name not in names:
-            raise StepError("acc không còn trong Acc đã lưu của agios: bấm Thêm acc để đăng nhập lại")
+            raise StepError("acc không còn trong Acc đã lưu của agios: bấm Thêm acc để lấy key")
+
+        def press(mark):
+            self.rows(self.dialog() or self.open_saved())
+            i = [(parse_saved([r]) or [{"name": ""}])[0]["name"] for r in self.rows(self.dialog())].index(name)
+            row = self.page.locator(f'[data-acc-row="{i}"]')
+            mark()
+            (self.seen(row.locator("button, [role=button]").filter(has_text=name)) or row).click(position={"x": 24, "y": 12})
+        return self._enter(press, name, True)
+
+    def use_key(self, cred, name=None):
+        """Vào acc bằng sso_key đã lưu + mật khẩu cấp 2 (tab 'Dán sso_key mới')."""
+        def press(mark):
+            d = self.dialog()
+            if not d:
+                self.open_saved()
+                d = self.dialog()
+            tab = self.btn("Dán sso_key mới", d)
+            if tab:
+                tab.click()
+                self.sleep(0.8)
+                d = self.dialog()
+            key = self.seen(d.locator('input[placeholder*="sso_key"], textarea[placeholder*="sso_key"]'))
+            c2 = self.seen(d.locator('input[placeholder*="chữ số"]'))
+            if not key or not c2:
+                self.dump("khung_sso_key")
+                raise StepError("khung Dán sso_key của agios đã đổi, không thấy ô để điền")
+            key.fill(cred["key"])
+            c2.fill(cred["c2"])
+            box = d.locator("input[type=checkbox]")
+            if box.count() and not box.first.is_checked():
+                box.first.check(force=True)
+            b = self.seen(d.locator("button").filter(has_text=re.compile(r"Đăng nhập bằng sso_key", re.I)))
+            if not b:
+                raise StepError("không thấy nút Đăng nhập bằng sso_key")
+            mark()
+            b.click()
+        return self._enter(press, name, False)
+
+    def _enter(self, press, name, saved):
+        """Bấm đăng nhập rồi chờ vào acc. Chỉ thử lại khi agios bắt chờ đổi acc; sai C2 hay hỏng key thì dừng ngay, không thử lại."""
         for _ in range(4):
-            row = self.page.locator(f'[data-acc-row="{names.index(name)}"]')
-            hit = self.seen(row.locator("button, [role=button]").filter(has_text=name)) or row
-            old = self._notice()
-            stamp = time.time()
-            hit.click(position={"x": 24, "y": 12})
-            pushed, end, rate = False, time.time() + 60, None
+            seen = {}
+            press(lambda: seen.update(old=self._notice(), t=time.time()))     # chốt chữ đang hiện NGAY trước khi bấm
+            old, stamp = seen["old"], seen["t"]
+            pushed, end, rate, t = False, time.time() + 75, None, ""
             while time.time() < end:
-                if self.who():
-                    if self.who() != name:
-                        raise StepError(f"agios mở acc {self.who()} thay vì {name}")
-                    store.save_switch(self.idx, name, stamp)
-                    return
+                who = self.who()
+                if who:
+                    if name and who != name:
+                        raise StepError(f"agios mở acc {who} thay vì {name}")
+                    store.save_switch(self.idx, who, stamp)
+                    return who
                 d, t = self.dialog(), self._notice()
                 if t == old and time.time() - stamp < 20:      # dòng báo cũ còn sót lại từ lần bấm trước
                     t = ""
                 rate = RATE.search(t)
                 if rate:
                     break
-                if re.search(r"sso_key.{0,40}(hết hạn|không dùng được|không hợp lệ)|(sai|không đúng).{0,20}(C2|cấp 2)|đăng nhập lại bằng sso_key", t, re.I):
-                    raise StepError("agios báo khóa đăng nhập của acc đã hết hạn: bấm Thêm acc để đăng nhập lại")
-                if d and not pushed and time.time() - stamp > 4:     # chọn dòng xong còn phải bấm nút Đăng nhập
+                if re.search(r"(sai|không đúng)[^\n]{0,30}(C2|cấp 2)|(C2|cấp 2)[^\n]{0,30}(sai|không đúng)", t, re.I):
+                    raise StepError("agios báo sai mật khẩu cấp 2: sửa lại ở Thêm acc trước khi chạy tiếp")
+                if re.search(r"sso_key[^\n]{0,40}(hết hạn|không dùng được|không hợp lệ|không đúng|sai)", t, re.I):
+                    raise StepError("sso_key đã hết hạn hoặc không dùng được: bấm Thêm acc để lấy key mới")
+                if saved and d and not pushed and time.time() - stamp > 4:     # chọn dòng xong còn phải bấm nút Đăng nhập
                     b = self.btn("Đăng nhập", d, exact=True) or self.btn("Đăng nhập acc", d)
                     if b and b.is_enabled():
                         b.click()
                     pushed = True
                 self.sleep(0.5)
             if not rate:
-                self.dump("dang_nhap_" + name)
-                raise StepError("chọn acc trong Acc đã lưu nhưng không vào được sau 60 giây")
+                self.dump("dang_nhap")
+                raise StepError("bấm đăng nhập nhưng không vào được acc" + (": " + " ".join(t.split())[-150:] if t.strip() and not saved else ""))
             m = re.search(r"(?:đợi|chờ|còn)\D{0,12}(\d+)\s*phút", t, re.I)
             self.hold((int(m.group(1)) if m else int(rate.group(1))) * 60 + 15, "agios giới hạn đổi acc")
-            box = self.dialog() or self.open_saved()
-            names = [(parse_saved([r]) or [{"name": ""}])[0]["name"] for r in self.rows(box)]
-            if name not in names:
-                break
         raise StepError("agios vẫn giới hạn đổi acc")
 
     def hold(self, sec, why):
         self.log(f"{why}: chờ {int(sec // 60)} phút {int(sec % 60)} giây")
         self.sleep(sec)
 
-    def login(self, name):
-        if self.who() == name:
-            return
+    def login(self, acc):
+        """Vào acc: ưu tiên Acc đã lưu của agios, không có hoặc hỏng thì dùng sso_key đã lưu trong app. Trả về tên HLV."""
+        name, cred = acc["name"], store.cred_for(acc)
+        if not acc.get("new") and self.who() == name:
+            return name
         self.logout()
         sw = store.load_switch(self.idx)
         left = sw.get("t", 0) + int(self.cfg["switch_minutes"]) * 60 + 5 - time.time()
         if sw.get("name") != name and left > 0:
             self.hold(left, "Chưa tới giờ được đổi acc")
+        if acc.get("new"):
+            if not cred:
+                raise StepError("chưa có sso_key hoặc mật khẩu cấp 2: bấm Thêm acc")
+            return self.use_key(cred)
         box = self.open_saved()
-        if not box:
-            raise StepError("agios chưa lưu acc nào: bấm Thêm acc")
-        self.pick(name, box)
+        try:
+            if not box:
+                raise StepError("agios chưa lưu acc nào: bấm Thêm acc để lấy key")
+            return self.pick(name, box)
+        except StepError as e:
+            if not cred or "Thêm acc" not in str(e) or "cấp 2" in str(e):
+                raise
+            self.log(f"{name}: dùng sso_key đã lưu trong app")
+            return self.use_key(cred, name)
 
     # ---------------------------------------------------------------- tài nguyên
     def resources(self):
@@ -519,7 +569,7 @@ class Bot:
         return self.watch(n, tell)
 
     # ---------------------------------------------------------------- một acc
-    def cycle(self, acc, mode, tell, on_res, on_jp, already=0):
+    def cycle(self, acc, mode, tell, on_res, on_jp, already=0, on_name=lambda n: None):
         """tell(chữ trạng thái); on_res(tài nguyên) gọi ngay khi đọc xong; on_jp(dữ liệu JP). Trả về dòng kết quả."""
         name, n = acc["name"], (int(acc.get("matches") or self.cfg["matches"]) if mode == "full" else 0)
         row = {"date": datetime.now().strftime("%Y-%m-%d"), "acc": name, "mode": mode, "matches_target": n, "matches_played": already if n else "",
@@ -548,7 +598,11 @@ class Bot:
             self.log(f"{name}: sự kiện {row['event']}")
         try:
             tell("Đăng nhập")
-            self.login(name)
+            real = self.login(acc)
+            if acc.get("new"):                    # lần đầu vào: đổi tên đăng nhập thành tên HLV
+                on_name(real)
+                self.log(f"{name} là HLV {real}")
+                name = row["acc"] = real
             soft("tài nguyên", res)
             soft("sự kiện", spin)                 # có sự kiện bắt nhận nhiệm vụ TRƯỚC khi đá
             tell("Nhận quà")

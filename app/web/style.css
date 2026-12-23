@@ -28,3 +28,6 @@ label.ck{color:var(--ink);font-size:15px;display:flex;gap:10px;align-items:cente
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0c241c;border:1px solid var(--gold2);padding:12px 20px;border-radius:8px;z-index:9;max-width:90vw}
 .toast.err{border-color:var(--red);color:#ffc9c2}button:disabled{opacity:.45;cursor:default}td small{color:var(--mut);display:block;max-width:300px;white-space:normal;font-size:12px}
 #jpT{min-width:0}.stop{background:linear-gradient(#f3a297,#c9503f);color:#240605}.empty{padding:34px;text-align:center;color:var(--mut)}.scroll{max-height:420px;overflow:auto}
+.wide{max-width:980px}textarea{width:100%;background:#061510;border:1px solid var(--line);border-radius:6px;padding:10px 12px;color:var(--ink);font:14px/1.5 Consolas,monospace;resize:vertical}
+#cList{max-height:300px}#cList table{min-width:0}#cList tr.sel td{background:#16362b}.steps .line{margin-top:6px}
+.box p.bad{color:var(--red)}

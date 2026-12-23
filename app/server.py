@@ -15,20 +15,20 @@ from urllib.parse import urlparse
 
 import engine as eng
 import notify
+import plain
 import store
 import updater
 
 WEB = Path(__file__).resolve().parent / "web"
 LABEL = {"full": "GLXH + nhận quà", "quick": "chỉ nhận quà và quay"}
-LINKS = {"agios": "https://agios.top/", "gala": "https://gala.fconline.garena.vn/", "guide": "https://agios.top/huong-dan#sso-key",
-         "ext": "https://chromewebstore.google.com/detail/iboaocilcmfnghpcjbejkcgibgcohped"}
+LINKS = {"agios": "https://agios.top/", "gala": "https://gala.fconline.garena.vn/", "guide": "https://agios.top/huong-dan#sso-key"}
 
 
 class Runner:
     def __init__(self):
         self.lock = threading.RLock()
         self.running = self.stop_flag = False
-        self.job, self.live, self.lines, self.t0 = "", {}, [], 0.0
+        self.job, self.live, self.lines, self.t0, self.fail = "", {}, [], 0.0, ""
 
     def log(self, m):
         with self.lock:
@@ -63,7 +63,7 @@ class Runner:
                 if not queues:
                     return {"ok": False, "error": "Chưa có acc nào để chạy. Bấm Quét acc đã lưu trước."}
                 self.live = {a["name"]: {"status": "chờ", "note": ""} for q in queues.values() for a in q}
-            self.running, self.stop_flag, self.job, self.t0 = True, False, job, time.time()
+            self.running, self.stop_flag, self.job, self.t0, self.fail = True, False, job, time.time(), ""
             threading.Thread(target=self._all, args=(job, cfg, [(i, b, queues[i]) for i, b in bots if i in queues]), daemon=True).start()
         return {"ok": True}
 
@@ -85,8 +85,14 @@ class Runner:
                 if v["status"] == "chờ":
                     v["status"] = "chưa chạy"
             ok = sum(v["status"].startswith("xong") for v in self.live.values())
-            self.log("Đã quét xong" if job == "scan" and not crash else f"Kết thúc: {ok}/{len(self.live)} acc xong" if job != "scan" else "Quét bị lỗi")
-            if job != "scan":
+            if self.stop_flag:
+                self.log("Đã dừng")
+            elif job == "scan":
+                self.log("Có lỗi, xem dòng trên" if crash else "Đã quét xong")
+            else:
+                self.log(f"Kết thúc: {ok}/{len(self.live)} acc xong")
+            self.fail = crash[0] if crash else ""
+            if job in LABEL:
                 try:
                     notify.run_summary(self.live, LABEL[job], time.time() - self.t0, cfg, "; ".join(crash)[:300])
                 except Exception:
@@ -99,6 +105,7 @@ class Runner:
         bot = eng.Bot(cfg, idx, cred, lambda m: self.log(tag + m), lambda: self.stop_flag)
         try:
             self.log(tag + "mở trình duyệt, vào agios")
+            plain.close(idx)
             bot.open()
             if job == "scan":
                 found = bot.scan()
@@ -115,9 +122,18 @@ class Runner:
             for a in queue:
                 if self.stop_flag:
                     break
-                n = a["name"]
-                row = bot.cycle(a, job, lambda s, n=n: self._set(n, s), lambda r, n=n: store.save_resources(n, r), store.save_jp,
-                                already if n == cur and job == "full" else 0)
+                n = [a["name"]]
+
+                def named(real, a=a, n=n):
+                    store.link_cred(a["new"], real, idx)
+                    with self.lock:
+                        self.live.pop(n[0], None)
+                    n[0] = real
+                row = bot.cycle(a, job, lambda s: self._set(n[0], s), lambda r: store.save_resources(n[0], r), store.save_jp,
+                                already if n[0] == cur and job == "full" else 0, named)
+                n = n[0]
+                if row["status"] == "cần đăng nhập lại":
+                    store.mark_gone(n)
                 store.append_result(row)
                 self._set(n, row["status"], row["note"])
                 self.log(tag + f"{n}: {row['status']}" + (f" ({row['matches_played']}/{row['matches_target']} trận)" if row["matches_target"] else ""))
@@ -252,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             with Ctx.update_lock:
                 upd = _light(Ctx.update_info)
             jp = store.get_jp()
-            return self._json({"version": updater.current_version(), "running": RUN.running, "job": RUN.job, "live": RUN.live, "log": RUN.lines[-200:],
+            return self._json({"version": updater.current_version(), "running": RUN.running, "job": RUN.job, "fail": RUN.fail, "creds": store.list_creds(), "ext": [plain.has_ext(0), plain.has_ext(1)], "win": [plain.is_open(0), plain.is_open(1)], "live": RUN.live, "log": RUN.lines[-200:],
                                "today": {k: {"status": v["status"], "note": v["note"]} for k, v in store.today_status().items()},
                                "accounts": store.list_accounts(), "update": upd, "jp": dict(jp, wins=jp.get("wins", [])[:100], total=len(jp.get("wins", [])))})
         if p == "/api/settings":
@@ -271,6 +287,25 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/start":
             job = b.get("job")
             return self._json(RUN.start(job, set(b.get("names") or [])) if job in ("full", "quick", "scan") else {"ok": False, "error": "Sai lệnh"})
+        if p == "/api/cred/import":
+            return self._json(store.import_creds(str(b.get("text", "")), b.get("bot") if b.get("bot") in (0, 1) else -1))
+        if p == "/api/cred/edit":
+            store.edit_cred(str(b.get("user", "")), b)
+            return self._json({"ok": True})
+        if p == "/api/cred/copy":
+            v = store.cred_secret(str(b.get("user", "")), str(b.get("what", "")))
+            return self._json({"ok": bool(v), "value": v, "error": "" if v else "Chưa lưu mục này"})
+        if p == "/api/cred/open":
+            if RUN.running:
+                return self._json({"ok": False, "error": "Hãy dừng app trước khi thêm acc."})
+            try:
+                plain.show(1 if b.get("bot") == 1 else 0, store.get_settings())
+                return self._json({"ok": True})
+            except Exception as e:  # noqa
+                return self._json({"ok": False, "error": str(e)[:200]})
+        if p == "/api/cred/key":
+            err = store.save_key(str(b.get("user", "")), str(b.get("key", "")))
+            return self._json({"ok": not err, "error": err})
         if p == "/api/stop":
             return self._json(RUN.stop())
         if p == "/api/account":

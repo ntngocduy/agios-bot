@@ -165,7 +165,7 @@ def merge_scan(idx: int, found: list):
         names = {f["name"] for f in found}
         for a in cur:
             if a["bot"] == idx:
-                a["gone"] = a["name"] not in names
+                a["gone"] = a["name"] not in names and not cred_for(a)
         for f in found:
             a = by.get(f["name"])
             if not a:
@@ -175,6 +175,138 @@ def merge_scan(idx: int, found: list):
             if f.get("level"):
                 a["level"] = f["level"]
         _write_json(ACCOUNTS_FILE, cur)
+
+
+# --- tài khoản Garena để lấy sso_key (mật khẩu mã hóa theo tài khoản Windows, chỉ dùng cho nút Chép)
+CREDS_FILE = DATA / "garena_logins.json"
+OLD_ACCOUNTS = DATA / "accounts.json"      # danh sách của bản 5 trở về trước
+
+
+def _creds() -> list:
+    if not CREDS_FILE.exists():
+        old = [a for a in _read_json(OLD_ACCOUNTS, []) if a.get("user")]
+        _write_json(CREDS_FILE, [{"user": a["user"], "pass": a.get("pass", ""), "c2": a.get("c2", ""), "bot": 0 if i < (len(old) + 1) // 2 else 1, "name": ""} for i, a in enumerate(old)])
+    return _read_json(CREDS_FILE, [])
+
+
+def list_creds() -> list:
+    with _lock:
+        gone = {a["name"] for a in _read_json(ACCOUNTS_FILE, []) if a.get("gone")}
+        return [{"user": c["user"], "bot": c["bot"], "name": c.get("name", ""), "gone": (c.get("name") or c["user"]) in gone, "key": bool(c.get("key")), "key_time": c.get("key_time", ""), "full": bool(c.get("pass") and c.get("c2"))} for c in _creds()]
+
+
+def import_creds(text: str, bot: int) -> dict:
+    """bot: 0, 1, hoặc -1 = chia đều hai bot."""
+    n = bad = 0
+    with _lock:
+        cur = _creds()
+        by = {c["user"]: c for c in cur}
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            p = [x.strip() for x in re.split(r"[|\t]" if re.search(r"[|\t]", line) else r"\s+", line.strip())]
+            if len(p) < 3 or not p[0] or not p[1] or not re.fullmatch(r"\d{4}", p[2]):
+                bad += 1
+                continue
+            c = by.get(p[0])
+            if not c:
+                c = by[p[0]] = {"user": p[0], "name": ""}
+                cur.append(c)
+            c.update({"pass": secure.encrypt(p[1]), "c2": secure.encrypt(p[2]), "bot": bot if bot >= 0 else c.get("bot", n % 2)})
+            n += 1
+        _write_json(CREDS_FILE, cur)
+        fixed = {c.get("name") or c["user"] for c in cur if c.get("key") and any(c["user"] == re.split(r"[|\t\s]", l.strip())[0] for l in text.splitlines())}
+        acc = _read_json(ACCOUNTS_FILE, [])
+        for a in acc:                       # nhập lại mật khẩu cấp 2 đúng thì cho chạy lại với key đang có
+            if a["name"] in fixed:
+                a["gone"] = False
+        _write_json(ACCOUNTS_FILE, acc)
+    return {"ok": n > 0, "added": n, "bad": bad, "error": "" if n else "Không đọc được dòng nào. Mỗi dòng: tài khoản|mật khẩu|mật khẩu cấp 2 (4 số)"}
+
+
+def cred_secret(user: str, what: str) -> str:
+    c = next((c for c in _creds() if c["user"] == user), None)
+    if not c or what not in ("user", "pass", "c2"):
+        return ""
+    return c["user"] if what == "user" else secure.decrypt(c.get(what, ""))
+
+
+def edit_cred(user: str, ch: dict):
+    with _lock:
+        cur = _creds()
+        if ch.get("remove"):
+            cur = [c for c in cur if c["user"] != user]
+        for c in cur:
+            if c["user"] == user and ch.get("bot") in (0, 1):
+                c["bot"] = ch["bot"]
+                acc = _read_json(ACCOUNTS_FILE, [])
+                for a in acc:
+                    if a["name"] == (c.get("name") or user):
+                        a["bot"] = ch["bot"]
+                _write_json(ACCOUNTS_FILE, acc)
+        _write_json(CREDS_FILE, cur)
+
+
+def save_key(user: str, key: str) -> str:
+    """Lưu sso_key người dùng vừa chép. Trả về lỗi ('' nếu xong). Acc chưa biết tên HLV thì tạm dùng tên đăng nhập."""
+    key = key.strip()
+    if not re.fullmatch(r"[\x21-\x7e]{24,600}", key):
+        return "Bộ nhớ tạm không phải sso_key. Hãy chép đúng ô sso_key trên agios."
+    with _lock:
+        cur = _creds()
+        c = next((c for c in cur if c["user"] == user), None)
+        if not c:
+            return "Không có acc này."
+        if any(x["user"] != user and x.get("key") and secure.decrypt(x["key"]) == key for x in cur):
+            return "Đây là key của acc trước. Đợi agios hiện key mới rồi chép lại."
+        c.update(key=secure.encrypt(key), key_time=datetime.now().strftime("%H:%M %d/%m"))
+        _write_json(CREDS_FILE, cur)
+        acc = _read_json(ACCOUNTS_FILE, [])
+        a = next((a for a in acc if a["name"] == (c.get("name") or user)), None)
+        if not a:
+            a = {"name": c.get("name") or user, "enabled": True, "matches": None, **({} if c.get("name") else {"new": user})}
+            acc.append(a)
+        a.update(bot=c["bot"], gone=False)
+        _write_json(ACCOUNTS_FILE, acc)
+        return ""
+
+
+def cred_for(acc: dict):
+    c = next((c for c in _creds() if c["user"] == acc.get("new") or (c.get("name") and c["name"] == acc["name"])), None)
+    return {"user": c["user"], "c2": secure.decrypt(c.get("c2", "")), "key": secure.decrypt(c["key"])} if c and c.get("key") and c.get("c2") else None
+
+
+def link_cred(user: str, name: str, idx: int) -> dict:
+    """Lần đầu acc `user` vào được bot với tên HLV `name`: đổi tên tạm thành tên thật."""
+    with _lock:
+        cur = _creds()
+        for c in cur:
+            if c["user"] == user:
+                c.update(name=name, bot=idx)
+        _write_json(CREDS_FILE, cur)
+        acc = _read_json(ACCOUNTS_FILE, [])
+        tmp = next((a for a in acc if a.get("new") == user), {"enabled": True, "matches": None})
+        a = next((a for a in acc if a["name"] == name and not a.get("new")), None)
+        if a:
+            acc = [x for x in acc if x is not tmp]
+        else:
+            a = tmp
+            if a not in acc:
+                acc.append(a)
+            a["name"] = name
+            a.pop("new", None)
+        a.update(bot=idx, gone=False)
+        _write_json(ACCOUNTS_FILE, acc)
+        return dict(a)
+
+
+def mark_gone(name: str):
+    with _lock:
+        acc = _read_json(ACCOUNTS_FILE, [])
+        for a in acc:
+            if a["name"] == name:
+                a["gone"] = True
+        _write_json(ACCOUNTS_FILE, acc)
 
 
 def edit_account(name: str, ch: dict):
